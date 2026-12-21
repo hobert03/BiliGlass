@@ -1,6 +1,11 @@
 package blbl.cat3399.aerial.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -36,6 +42,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
@@ -43,6 +53,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import blbl.cat3399.BuildConfig
 import blbl.cat3399.aerial.audio.AerialDolbyRenderersFactory
 import blbl.cat3399.aerial.audio.ChipsetProfile
@@ -407,8 +419,17 @@ fun BangumiPage(
         loadTab()
     }
 
+    val detailOpen = selectedDetail != null
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties {
+                    canFocus = !detailOpen
+                    onEnter = { if (detailOpen) cancelFocusChange() }
+                }
+                .focusGroup(),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -462,90 +483,140 @@ fun BangumiPage(
             }
         }
 
-        // Slide-over Liquid Glass Episode Picker
+        // Slide-over Liquid Glass Episode Picker (isolated Dialog + explicit D-pad focus chain)
         val detail = selectedDetail
         if (detail != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x99000000)),
-                contentAlignment = Alignment.CenterEnd,
+            Dialog(
+                onDismissRequest = { selectedDetail = null },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    dismissOnBackPress = true,
+                    dismissOnClickOutside = true,
+                ),
             ) {
-                GlassSurface(
-                    corner = 24.dp,
-                    fillColor = GlassPalette.GlassDeep,
+                val followFocus = remember { FocusRequester() }
+                val closeFocus = remember { FocusRequester() }
+                val firstEpFocus = remember { FocusRequester() }
+                val hasEpisodes = detail.episodes.isNotEmpty()
+                val topAnchorFocus = if (account.isLogin) followFocus else closeFocus
+
+                LaunchedEffect(detail.seasonId, hasEpisodes) {
+                    kotlinx.coroutines.delay(60L)
+                    runCatching {
+                        if (hasEpisodes) firstEpFocus.requestFocus() else topAnchorFocus.requestFocus()
+                    }
+                }
+
+                Box(
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .width(440.dp)
-                        .padding(16.dp),
+                        .fillMaxSize()
+                        .background(Color(0x99000000)),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            BasicText(
-                                text = detail.title,
-                                style = GlassType.Title,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            if (account.isLogin) {
-                                GlassPillButton(
-                                    text = if (detailFollowed) "已追番" else "追番",
-                                    selected = detailFollowed,
-                                    accentColor = GlassPalette.BiliPink,
-                                    onClick = {
-                                        scope.launch {
-                                            runCatching {
-                                                if (detailFollowed) BiliApi.pgcFollowDel(detail.seasonId)
-                                                else BiliApi.pgcFollowAdd(detail.seasonId)
-                                            }.onSuccess { detailFollowed = !detailFollowed }
-                                        }
-                                    },
+                    GlassSurface(
+                        corner = 24.dp,
+                        fillColor = GlassPalette.GlassDeep,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(440.dp)
+                            .padding(16.dp),
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                BasicText(
+                                    text = detail.title,
+                                    style = GlassType.Title,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            GlassPillButton(text = "關閉", onClick = { selectedDetail = null })
-                        }
-                        detail.evaluate?.takeIf { it.isNotBlank() }?.let { desc ->
-                            Spacer(Modifier.height(8.dp))
-                            BasicText(
-                                text = desc,
-                                style = GlassType.Callout,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        BasicText("選集 (${detail.episodes.size})", style = GlassType.Headline)
-                        Spacer(Modifier.height(10.dp))
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            items(detail.episodes, key = { it.epId }) { ep ->
-                                val epLabel = buildString {
-                                    append(ep.title)
-                                    if (ep.longTitle.isNotBlank()) append(" · ${ep.longTitle}")
+                                Spacer(Modifier.width(12.dp))
+                                if (account.isLogin) {
+                                    GlassPillButton(
+                                        text = if (detailFollowed) "已追番" else "追番",
+                                        selected = detailFollowed,
+                                        accentColor = GlassPalette.BiliPink,
+                                        onClick = {
+                                            scope.launch {
+                                                runCatching {
+                                                    if (detailFollowed) BiliApi.pgcFollowDel(detail.seasonId)
+                                                    else BiliApi.pgcFollowAdd(detail.seasonId)
+                                                }.onSuccess { detailFollowed = !detailFollowed }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .focusRequester(followFocus)
+                                            .focusProperties {
+                                                up = FocusRequester.Cancel
+                                                left = FocusRequester.Cancel
+                                                right = closeFocus
+                                                down = if (hasEpisodes) firstEpFocus else FocusRequester.Cancel
+                                            },
+                                    )
+                                    Spacer(Modifier.width(6.dp))
                                 }
                                 GlassPillButton(
-                                    text = epLabel,
-                                    trailingText = ep.badge,
-                                    selected = detail.progressLastEpId == ep.epId,
-                                    accentColor = GlassPalette.BiliPink,
-                                    onClick = {
-                                        val resumeSec = if (detail.progressLastEpId == ep.epId) {
-                                            (detail.progressLastTimeSec ?: 0L).toInt().coerceAtLeast(0)
-                                        } else 0
-                                        selectedDetail = null
-                                        onPlayEpisode(detail.seasonId, ep, detail.title, resumeSec)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    text = "關閉",
+                                    onClick = { selectedDetail = null },
+                                    modifier = Modifier
+                                        .focusRequester(closeFocus)
+                                        .focusProperties {
+                                            up = FocusRequester.Cancel
+                                            right = FocusRequester.Cancel
+                                            left = if (account.isLogin) followFocus else FocusRequester.Cancel
+                                            down = if (hasEpisodes) firstEpFocus else FocusRequester.Cancel
+                                        },
                                 )
+                            }
+                            detail.evaluate?.takeIf { it.isNotBlank() }?.let { desc ->
+                                Spacer(Modifier.height(8.dp))
+                                BasicText(
+                                    text = desc,
+                                    style = GlassType.Callout,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            BasicText("選集 (${detail.episodes.size})", style = GlassType.Headline)
+                            Spacer(Modifier.height(10.dp))
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                itemsIndexed(detail.episodes, key = { _, ep -> ep.epId }) { idx, ep ->
+                                    val epLabel = buildString {
+                                        append(ep.title)
+                                        if (ep.longTitle.isNotBlank()) append(" · ${ep.longTitle}")
+                                    }
+                                    val isLast = idx == detail.episodes.lastIndex
+                                    GlassPillButton(
+                                        text = epLabel,
+                                        trailingText = ep.badge,
+                                        selected = detail.progressLastEpId == ep.epId,
+                                        accentColor = GlassPalette.BiliPink,
+                                        onClick = {
+                                            val resumeSec = if (detail.progressLastEpId == ep.epId) {
+                                                (detail.progressLastTimeSec ?: 0L).toInt().coerceAtLeast(0)
+                                            } else 0
+                                            selectedDetail = null
+                                            onPlayEpisode(detail.seasonId, ep, detail.title, resumeSec)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(if (idx == 0) Modifier.focusRequester(firstEpFocus) else Modifier)
+                                            .focusProperties {
+                                                left = FocusRequester.Cancel
+                                                right = FocusRequester.Cancel
+                                                if (idx == 0) up = topAnchorFocus
+                                                if (isLast) down = FocusRequester.Cancel
+                                            },
+                                    )
+                                }
                             }
                         }
                     }
@@ -726,8 +797,17 @@ fun SearchPage(
         }
     }
 
+    val searchOverlayOpen = selectedBangumi != null || selectedUser != null
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties {
+                    canFocus = !searchOverlayOpen
+                    onEnter = { if (searchOverlayOpen) cancelFocusChange() }
+                }
+                .focusGroup(),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -905,40 +985,71 @@ fun SearchPage(
             }
         }
 
-        // Slide-over Bangumi episode picker from search
+        // Slide-over Bangumi episode picker from search (isolated Dialog + focus trap)
         selectedBangumi?.let { detail ->
-            Box(
-                modifier = Modifier.fillMaxSize().background(Color(0x99000000)),
-                contentAlignment = Alignment.CenterEnd,
+            Dialog(
+                onDismissRequest = { selectedBangumi = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
             ) {
-                GlassSurface(
-                    corner = 24.dp,
-                    fillColor = GlassPalette.GlassDeep,
-                    modifier = Modifier.fillMaxHeight().width(440.dp).padding(16.dp),
+                val closeFocus = remember { FocusRequester() }
+                val firstEpFocus = remember { FocusRequester() }
+                val hasEps = detail.episodes.isNotEmpty()
+                LaunchedEffect(detail.seasonId, hasEps) {
+                    kotlinx.coroutines.delay(60L)
+                    runCatching { if (hasEps) firstEpFocus.requestFocus() else closeFocus.requestFocus() }
+                }
+                Box(
+                    modifier = Modifier.fillMaxSize().background(Color(0x99000000)),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            BasicText(detail.title, style = GlassType.Title, maxLines = 2, modifier = Modifier.weight(1f))
-                            Spacer(Modifier.width(10.dp))
-                            GlassPillButton(text = "關閉", onClick = { selectedBangumi = null })
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(detail.episodes, key = { it.epId }) { ep ->
+                    GlassSurface(
+                        corner = 24.dp,
+                        fillColor = GlassPalette.GlassDeep,
+                        modifier = Modifier.fillMaxHeight().width(440.dp).padding(16.dp),
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                BasicText(detail.title, style = GlassType.Title, maxLines = 2, modifier = Modifier.weight(1f))
+                                Spacer(Modifier.width(10.dp))
                                 GlassPillButton(
-                                    text = "${ep.title}${if (ep.longTitle.isNotBlank()) " · ${ep.longTitle}" else ""}",
-                                    trailingText = ep.badge,
-                                    accentColor = GlassPalette.BiliPink,
-                                    onClick = {
-                                        selectedBangumi = null
-                                        onPlayEpisode(detail.seasonId, ep, detail.title, 0)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    text = "關閉",
+                                    onClick = { selectedBangumi = null },
+                                    modifier = Modifier
+                                        .focusRequester(closeFocus)
+                                        .focusProperties {
+                                            up = FocusRequester.Cancel
+                                            left = FocusRequester.Cancel
+                                            right = FocusRequester.Cancel
+                                            down = if (hasEps) firstEpFocus else FocusRequester.Cancel
+                                        },
                                 )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                itemsIndexed(detail.episodes, key = { _, ep -> ep.epId }) { idx, ep ->
+                                    GlassPillButton(
+                                        text = "${ep.title}${if (ep.longTitle.isNotBlank()) " · ${ep.longTitle}" else ""}",
+                                        trailingText = ep.badge,
+                                        accentColor = GlassPalette.BiliPink,
+                                        onClick = {
+                                            selectedBangumi = null
+                                            onPlayEpisode(detail.seasonId, ep, detail.title, 0)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(if (idx == 0) Modifier.focusRequester(firstEpFocus) else Modifier)
+                                            .focusProperties {
+                                                left = FocusRequester.Cancel
+                                                right = FocusRequester.Cancel
+                                                if (idx == 0) up = closeFocus
+                                                if (idx == detail.episodes.lastIndex) down = FocusRequester.Cancel
+                                            },
+                                    )
+                                }
                             }
                         }
                     }
@@ -946,41 +1057,72 @@ fun SearchPage(
             }
         }
 
-        // Slide-over UP Space video picker from search
+        // Slide-over UP Space video picker from search (isolated Dialog + focus trap)
         selectedUser?.let { up ->
-            Box(
-                modifier = Modifier.fillMaxSize().background(Color(0x99000000)),
-                contentAlignment = Alignment.CenterEnd,
+            Dialog(
+                onDismissRequest = { selectedUser = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
             ) {
-                GlassSurface(
-                    corner = 24.dp,
-                    fillColor = GlassPalette.GlassDeep,
-                    modifier = Modifier.fillMaxHeight().width(480.dp).padding(16.dp),
+                val closeFocus = remember { FocusRequester() }
+                val firstVidFocus = remember { FocusRequester() }
+                val hasVids = selectedUserVideos.isNotEmpty()
+                LaunchedEffect(up.mid, hasVids) {
+                    kotlinx.coroutines.delay(60L)
+                    runCatching { if (hasVids) firstVidFocus.requestFocus() else closeFocus.requestFocus() }
+                }
+                Box(
+                    modifier = Modifier.fillMaxSize().background(Color(0x99000000)),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            BasicText("${up.name} · 投稿影片", style = GlassType.Title, maxLines = 1, modifier = Modifier.weight(1f))
-                            GlassPillButton(text = "關閉", onClick = { selectedUser = null })
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        if (selectedUserVideos.isEmpty()) {
-                            CenteredStatusText("正在載入 UP 主影片...")
-                        } else {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(selectedUserVideos, key = { it.stableKey() }) { card ->
-                                    GlassPillButton(
-                                        text = card.title,
-                                        trailingText = formatDurationSec(card.durationSec),
-                                        onClick = {
-                                            selectedUser = null
-                                            onPlayVideo(card)
+                    GlassSurface(
+                        corner = 24.dp,
+                        fillColor = GlassPalette.GlassDeep,
+                        modifier = Modifier.fillMaxHeight().width(480.dp).padding(16.dp),
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                BasicText("${up.name} · 投稿影片", style = GlassType.Title, maxLines = 1, modifier = Modifier.weight(1f))
+                                GlassPillButton(
+                                    text = "關閉",
+                                    onClick = { selectedUser = null },
+                                    modifier = Modifier
+                                        .focusRequester(closeFocus)
+                                        .focusProperties {
+                                            this.up = FocusRequester.Cancel
+                                            left = FocusRequester.Cancel
+                                            right = FocusRequester.Cancel
+                                            down = if (hasVids) firstVidFocus else FocusRequester.Cancel
                                         },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            if (!hasVids) {
+                                CenteredStatusText("正在載入 UP 主影片...")
+                            } else {
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    itemsIndexed(selectedUserVideos, key = { _, card -> card.stableKey() }) { idx, card ->
+                                        GlassPillButton(
+                                            text = card.title,
+                                            trailingText = formatDurationSec(card.durationSec),
+                                            onClick = {
+                                                selectedUser = null
+                                                onPlayVideo(card)
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .then(if (idx == 0) Modifier.focusRequester(firstVidFocus) else Modifier)
+                                                .focusProperties {
+                                                    left = FocusRequester.Cancel
+                                                    right = FocusRequester.Cancel
+                                                    if (idx == 0) this.up = closeFocus
+                                                    if (idx == selectedUserVideos.lastIndex) down = FocusRequester.Cancel
+                                                },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1195,301 +1337,305 @@ fun SettingsPage(
     var matchFps by remember { mutableStateOf(AerialPrefs.isMatchFrameRateEnabled(context)) }
     var cacheMbText by remember { mutableStateOf(String.format(java.util.Locale.US, "%.1f MB", BiliImageCache.cacheUsageMb())) }
 
-    LazyColumn(
+    val scrollState = rememberScrollState()
+    val scrollScope = rememberCoroutineScope()
+
+    Column(
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(bottom = 32.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .focusGroup()
+            .verticalScroll(scrollState)
+            .padding(bottom = 48.dp),
     ) {
-        item {
-            BasicText("設定 · BiliGlass 全晶片版", style = GlassType.LargeTitle)
-        }
+        BasicText("設定 · BiliGlass 全晶片版", style = GlassType.LargeTitle)
 
         // Universal Multi-Chip Hardware & Dolby Diagnostics Card
-        item {
-            GlassSurface(
-                corner = 20.dp,
-                fillColor = GlassPalette.Glass,
-                accentBorder = if (caps.canDecodeDolbyAtmos) GlassPalette.DolbyGold else GlassPalette.Accent,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassGlyph(GlassIcon.Dolby, GlassPalette.DolbyGold, size = 22.dp)
-                        BasicText("晶片硬件能力與杜比引擎檢測", style = GlassType.Title)
-                        Spacer(Modifier.weight(1f))
-                        GlassBadge(
-                            text = if (caps.canDecodeDolbyAtmos) "杜比已就緒" else "標準音訊",
-                            bgColor = if (caps.canDecodeDolbyAtmos) GlassPalette.DolbyBg else GlassPalette.FillStrong,
-                            textColor = if (caps.canDecodeDolbyAtmos) GlassPalette.DolbyGold else GlassPalette.Label,
-                            borderColor = if (caps.canDecodeDolbyAtmos) GlassPalette.DolbyGold else null,
-                        )
-                    }
-                    BasicText(
-                        text = buildString {
-                            append(chip.hardwareSummaryHk)
-                            append("\n系統 E-AC-3 解碼：${caps.systemEac3CodecName ?: "無"} · 內置 FFmpeg：${if (caps.ffmpegSupportsEac3) "可用 (${chip.primaryAbi})" else "不可用"}")
+        GlassSurface(
+            corner = 20.dp,
+            fillColor = GlassPalette.Glass,
+            accentBorder = if (caps.canDecodeDolbyAtmos) GlassPalette.DolbyGold else GlassPalette.Accent,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlassGlyph(GlassIcon.Dolby, GlassPalette.DolbyGold, size = 22.dp)
+                    BasicText("晶片硬件能力與杜比引擎檢測", style = GlassType.Title)
+                    Spacer(Modifier.weight(1f))
+                    GlassBadge(
+                        text = if (caps.canDecodeDolbyAtmos) "杜比已就緒" else "標準音訊",
+                        bgColor = if (caps.canDecodeDolbyAtmos) GlassPalette.DolbyBg else GlassPalette.FillStrong,
+                        textColor = if (caps.canDecodeDolbyAtmos) GlassPalette.DolbyGold else GlassPalette.Label,
+                        borderColor = if (caps.canDecodeDolbyAtmos) GlassPalette.DolbyGold else null,
+                    )
+                }
+                BasicText(
+                    text = buildString {
+                        append(chip.hardwareSummaryHk)
+                        append("\n系統 E-AC-3 解碼：${caps.systemEac3CodecName ?: "無"} · 內置 FFmpeg：${if (caps.ffmpegSupportsEac3) "可用 (${chip.primaryAbi})" else "不可用"}")
+                    },
+                    style = GlassType.Callout,
+                )
+            }
+        }
+
+        // Dolby Decoder Engine Selector (topmost focusable card: lock Up + scroll header into view)
+        SettingsCard(
+            title = "杜比全景聲解碼引擎",
+            subtitle = dolbyMode.descHk,
+            onFocused = { scrollScope.launch { scrollState.animateScrollTo(0) } },
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DolbyDecoderMode.entries.forEach { mode ->
+                    GlassPillButton(
+                        text = mode.labelHk,
+                        selected = dolbyMode == mode,
+                        accentColor = GlassPalette.DolbyGold,
+                        onClick = {
+                            dolbyMode = mode
+                            AerialPrefs.setDolbyDecoderMode(context, mode)
                         },
-                        style = GlassType.Callout,
+                        modifier = Modifier.focusProperties {
+                            up = FocusRequester.Cancel
+                        },
                     )
                 }
             }
         }
 
-        // Dolby Decoder Engine Selector
-        item {
-            SettingsCard(title = "杜比全景聲解碼引擎", subtitle = dolbyMode.descHk) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DolbyDecoderMode.entries.forEach { mode ->
-                        GlassPillButton(
-                            text = mode.labelHk,
-                            selected = dolbyMode == mode,
-                            accentColor = GlassPalette.DolbyGold,
-                            onClick = {
-                                dolbyMode = mode
-                                AerialPrefs.setDolbyDecoderMode(context, mode)
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
         // Dolby Vision Policy (auto-adapts across Snapdragon / MediaTek / Shield / TV / Amlogic)
-        item {
-            val dvHint = when {
-                chip.isKnownUbootDvLocked -> "偵測到此機型 U-Boot 鎖定杜比視界，自動模式會優先選 4K HDR10 避免報錯"
-                chip.hasHwDolbyVision -> "偵測到此晶片支援硬件杜比視界解碼，自動模式已開啟杜比視界支援"
-                else -> "偵測到此晶片無獨立杜比視界解碼器，自動模式會以 4K / HDR10 硬件解碼播放"
-            }
-            SettingsCard(title = "杜比視界（Dolby Vision）策略", subtitle = dvHint) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DolbyVisionPolicy.entries.forEach { pol ->
-                        GlassPillButton(
-                            text = pol.labelHk,
-                            selected = dvPolicy == pol,
-                            accentColor = GlassPalette.DolbyGold,
-                            onClick = {
-                                dvPolicy = pol
-                                AerialPrefs.setDolbyVisionPolicy(context, pol)
-                            },
-                        )
-                    }
+        val dvHint = when {
+            chip.isKnownUbootDvLocked -> "偵測到此機型 U-Boot 鎖定杜比視界，自動模式會優先選 4K HDR10 避免報錯"
+            chip.hasHwDolbyVision -> "偵測到此晶片支援硬件杜比視界解碼，自動模式已開啟杜比視界支援"
+            else -> "偵測到此晶片無獨立杜比視界解碼器，自動模式會以 4K / HDR10 硬件解碼播放"
+        }
+        SettingsCard(title = "杜比視界（Dolby Vision）策略", subtitle = dvHint) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DolbyVisionPolicy.entries.forEach { pol ->
+                    GlassPillButton(
+                        text = pol.labelHk,
+                        selected = dvPolicy == pol,
+                        accentColor = GlassPalette.DolbyGold,
+                        onClick = {
+                            dvPolicy = pol
+                            AerialPrefs.setDolbyVisionPolicy(context, pol)
+                        },
+                    )
                 }
             }
         }
 
         // Preferred Audio Track
-        item {
-            SettingsCard(title = "默認音質偏好", subtitle = "選擇「杜比全景聲 (30250)」會於影片提供杜比音軌時自動優先啟用") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        30250 to "杜比全景聲",
-                        30251 to "Hi-Res 無損",
-                        30280 to "192K 高品質",
-                        30232 to "132K 標準",
-                    ).forEach { (id, label) ->
-                        GlassPillButton(
-                            text = label,
-                            selected = prefAudio == id,
-                            accentColor = if (id == 30250) GlassPalette.DolbyGold else GlassPalette.Accent,
-                            onClick = {
-                                prefAudio = id
-                                AerialPrefs.setPreferredAudioId(id)
-                            },
-                        )
-                    }
+        SettingsCard(title = "默認音質偏好", subtitle = "選擇「杜比全景聲 (30250)」會於影片提供杜比音軌時自動優先啟用") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    30250 to "杜比全景聲",
+                    30251 to "Hi-Res 無損",
+                    30280 to "192K 高品質",
+                    30232 to "132K 標準",
+                ).forEach { (id, label) ->
+                    GlassPillButton(
+                        text = label,
+                        selected = prefAudio == id,
+                        accentColor = if (id == 30250) GlassPalette.DolbyGold else GlassPalette.Accent,
+                        onClick = {
+                            prefAudio = id
+                            AerialPrefs.setPreferredAudioId(id)
+                        },
+                    )
                 }
             }
         }
 
         // Preferred Video Quality
-        item {
-            SettingsCard(title = "默認畫質偏好", subtitle = "會配合晶片硬件解碼上限自動匹配最高流暢畫質，失敗自動降級唔卡頓") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        126 to "杜比視界",
-                        125 to "HDR 真彩",
-                        120 to "4K 超清",
-                        116 to "1080P60",
-                        112 to "1080P+",
-                        80 to "1080P",
-                        64 to "720P",
-                    ).forEach { (qn, label) ->
-                        GlassPillButton(
-                            text = label,
-                            selected = prefQn == qn,
-                            accentColor = if (qn == 126) GlassPalette.DolbyGold else GlassPalette.Accent,
-                            onClick = {
-                                prefQn = qn
-                                AerialPrefs.setPreferredQn(qn)
-                            },
-                        )
-                    }
+        SettingsCard(title = "默認畫質偏好", subtitle = "會配合晶片硬件解碼上限自動匹配最高流暢畫質，失敗自動降級唔卡頓") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    126 to "杜比視界",
+                    125 to "HDR 真彩",
+                    120 to "4K 超清",
+                    116 to "1080P60",
+                    112 to "1080P+",
+                    80 to "1080P",
+                    64 to "720P",
+                ).forEach { (qn, label) ->
+                    GlassPillButton(
+                        text = label,
+                        selected = prefQn == qn,
+                        accentColor = if (qn == 126) GlassPalette.DolbyGold else GlassPalette.Accent,
+                        onClick = {
+                            prefQn = qn
+                            AerialPrefs.setPreferredQn(qn)
+                        },
+                    )
                 }
             }
         }
 
         // Smart Video Codec Preference
-        item {
-            SettingsCard(
-                title = "影片編碼偏好（全晶片適配）",
-                subtitle = "「自動智能」會按晶片實測硬件能力優先 HEVC / AV1 硬解，跳過無硬解嘅軟解編碼防止掉幀",
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("AUTO" to "自動智能", "HEVC" to "HEVC", "AV1" to "AV1", "AVC" to "AVC 相容").forEach { (code, label) ->
-                        GlassPillButton(
-                            text = label,
-                            selected = prefCodec == code,
-                            accentColor = GlassPalette.Accent,
-                            onClick = {
-                                prefCodec = code
-                                AerialPrefs.setPreferredCodecMode(context, code)
-                            },
-                        )
-                    }
+        SettingsCard(
+            title = "影片編碼偏好（全晶片適配）",
+            subtitle = "「自動智能」會按晶片實測硬件能力優先 HEVC / AV1 硬解，跳過無硬解嘅軟解編碼防止掉幀",
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("AUTO" to "自動智能", "HEVC" to "HEVC", "AV1" to "AV1", "AVC" to "AVC 相容").forEach { (code, label) ->
+                    GlassPillButton(
+                        text = label,
+                        selected = prefCodec == code,
+                        accentColor = GlassPalette.Accent,
+                        onClick = {
+                            prefCodec = code
+                            AerialPrefs.setPreferredCodecMode(context, code)
+                        },
+                    )
                 }
             }
         }
 
         // Playback & Danmaku Defaults
-        item {
-            SettingsCard(title = "播放體驗與彈幕偏好", subtitle = "支援斷點續播、自動連播下一 P、分段全時長彈幕及電視無縫幀率匹配") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsCard(title = "播放體驗與彈幕偏好", subtitle = "支援斷點續播、自動連播下一 P、分段全時長彈幕及電視無縫幀率匹配") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassPillButton(
+                        text = if (autoNext) "自動連播下一 P：開" else "自動連播下一 P：關",
+                        selected = autoNext,
+                        accentColor = GlassPalette.Accent,
+                        onClick = {
+                            autoNext = !autoNext
+                            AerialPrefs.setAutoPlayNextEnabled(context, autoNext)
+                        },
+                    )
+                    GlassPillButton(
+                        text = if (matchFps) "自動幀率匹配：開" else "自動幀率匹配：關",
+                        selected = matchFps,
+                        accentColor = GlassPalette.Accent,
+                        onClick = {
+                            matchFps = !matchFps
+                            AerialPrefs.setMatchFrameRateEnabled(context, matchFps)
+                        },
+                    )
+                    GlassPillButton(
+                        text = if (danmakuOn) "默認彈幕：開" else "默認彈幕：關",
+                        selected = danmakuOn,
+                        accentColor = GlassPalette.BiliPink,
+                        onClick = {
+                            danmakuOn = !danmakuOn
+                            AerialPrefs.setDanmakuEnabled(danmakuOn)
+                        },
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BasicText("彈幕透明度", style = GlassType.Caption)
+                    listOf(0.5f to "50%", 0.7f to "70%", 0.85f to "85%", 1.0f to "100%").forEach { (v, lbl) ->
                         GlassPillButton(
-                            text = if (autoNext) "自動連播下一 P：開" else "自動連播下一 P：關",
-                            selected = autoNext,
-                            accentColor = GlassPalette.Accent,
-                            onClick = {
-                                autoNext = !autoNext
-                                AerialPrefs.setAutoPlayNextEnabled(context, autoNext)
-                            },
-                        )
-                        GlassPillButton(
-                            text = if (matchFps) "自動幀率匹配：開" else "自動幀率匹配：關",
-                            selected = matchFps,
-                            accentColor = GlassPalette.Accent,
-                            onClick = {
-                                matchFps = !matchFps
-                                AerialPrefs.setMatchFrameRateEnabled(context, matchFps)
-                            },
-                        )
-                        GlassPillButton(
-                            text = if (danmakuOn) "默認彈幕：開" else "默認彈幕：關",
-                            selected = danmakuOn,
+                            text = lbl,
+                            selected = kotlin.math.abs(dmOpacity - v) < 0.05f,
                             accentColor = GlassPalette.BiliPink,
                             onClick = {
-                                danmakuOn = !danmakuOn
-                                AerialPrefs.setDanmakuEnabled(danmakuOn)
+                                dmOpacity = v
+                                AerialPrefs.setDanmakuOpacity(context, v)
                             },
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BasicText("彈幕透明度", style = GlassType.Caption)
-                        listOf(0.5f to "50%", 0.7f to "70%", 0.85f to "85%", 1.0f to "100%").forEach { (v, lbl) ->
-                            GlassPillButton(
-                                text = lbl,
-                                selected = kotlin.math.abs(dmOpacity - v) < 0.05f,
-                                accentColor = GlassPalette.BiliPink,
-                                onClick = {
-                                    dmOpacity = v
-                                    AerialPrefs.setDanmakuOpacity(context, v)
-                                },
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        BasicText("字號", style = GlassType.Caption)
-                        listOf(16f to "小", 18f to "標準", 22f to "大").forEach { (v, lbl) ->
-                            GlassPillButton(
-                                text = lbl,
-                                selected = kotlin.math.abs(dmFontSp - v) < 0.5f,
-                                accentColor = GlassPalette.BiliPink,
-                                onClick = {
-                                    dmFontSp = v
-                                    AerialPrefs.setDanmakuFontSizeSp(context, v)
-                                },
-                            )
-                        }
+                    Spacer(Modifier.width(8.dp))
+                    BasicText("字號", style = GlassType.Caption)
+                    listOf(16f to "小", 18f to "標準", 22f to "大").forEach { (v, lbl) ->
+                        GlassPillButton(
+                            text = lbl,
+                            selected = kotlin.math.abs(dmFontSp - v) < 0.5f,
+                            accentColor = GlassPalette.BiliPink,
+                            onClick = {
+                                dmFontSp = v
+                                AerialPrefs.setDanmakuFontSizeSp(context, v)
+                            },
+                        )
                     }
                 }
             }
         }
 
         // Visual, Theme, M3 Tonal Low-Power Mode, WSOLA & Cache Management
-        item {
-            SettingsCard(
-                title = "視覺與音效增強",
-                subtitle = "支援「液態玻璃」與「M3 實色省電（關走玻璃高光同模糊，低階機極速省電）」，並可切換淺色 / 深色 / 跟隨系統",
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BasicText("介面風格", style = GlassType.Caption)
-                        GlassVisualStyle.entries.forEach { st ->
-                            GlassPillButton(
-                                text = st.labelHk,
-                                selected = visualStyle == st,
-                                accentColor = GlassPalette.Accent,
-                                onClick = {
-                                    AerialPrefs.setVisualStyle(context, st)
-                                    onVisualStyleChanged(st)
-                                },
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        BasicText("明暗主題", style = GlassType.Caption)
-                        GlassThemeMode.entries.forEach { tm ->
-                            GlassPillButton(
-                                text = tm.labelHk,
-                                selected = themeMode == tm,
-                                accentColor = GlassPalette.Accent,
-                                onClick = {
-                                    AerialPrefs.setThemeMode(context, tm)
-                                    onThemeModeChanged(tm)
-                                },
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsCard(
+            title = "視覺與音效增強",
+            subtitle = "支援「液態玻璃」與「M3 實色省電（關走玻璃高光同模糊，低階機極速省電）」，並可切換淺色 / 深色 / 跟隨系統",
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BasicText("介面風格", style = GlassType.Caption)
+                    GlassVisualStyle.entries.forEach { st ->
                         GlassPillButton(
-                            text = if (ambientEnabled && visualStyle == GlassVisualStyle.LIQUID_GLASS) "液態玻璃動態背景：開" else "液態玻璃動態背景：關",
-                            selected = ambientEnabled && visualStyle == GlassVisualStyle.LIQUID_GLASS,
+                            text = st.labelHk,
+                            selected = visualStyle == st,
                             accentColor = GlassPalette.Accent,
                             onClick = {
-                                val next = !ambientEnabled
-                                AerialPrefs.setAmbientBackdropEnabled(context, next)
-                                onAmbientChanged(next)
-                            },
-                        )
-                        GlassPillButton(
-                            text = if (wsolaOn) "WSOLA 浮點倍速：開" else "WSOLA 浮點倍速：關",
-                            selected = wsolaOn,
-                            accentColor = GlassPalette.Green,
-                            onClick = {
-                                wsolaOn = !wsolaOn
-                                AerialPrefs.setWsolaEnabled(context, wsolaOn)
-                            },
-                        )
-                        GlassPillButton(
-                            text = "清除圖片快取 ($cacheMbText)",
-                            onClick = {
-                                BiliImageCache.clearCache()
-                                cacheMbText = "0.0 MB"
+                                AerialPrefs.setVisualStyle(context, st)
+                                onVisualStyleChanged(st)
                             },
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    BasicText("明暗主題", style = GlassType.Caption)
+                    GlassThemeMode.entries.forEach { tm ->
+                        GlassPillButton(
+                            text = tm.labelHk,
+                            selected = themeMode == tm,
+                            accentColor = GlassPalette.Accent,
+                            onClick = {
+                                AerialPrefs.setThemeMode(context, tm)
+                                onThemeModeChanged(tm)
+                            },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassPillButton(
+                        text = if (ambientEnabled && visualStyle == GlassVisualStyle.LIQUID_GLASS) "液態玻璃動態背景：開" else "液態玻璃動態背景：關",
+                        selected = ambientEnabled && visualStyle == GlassVisualStyle.LIQUID_GLASS,
+                        accentColor = GlassPalette.Accent,
+                        onClick = {
+                            val next = !ambientEnabled
+                            AerialPrefs.setAmbientBackdropEnabled(context, next)
+                            onAmbientChanged(next)
+                        },
+                    )
+                    GlassPillButton(
+                        text = if (wsolaOn) "WSOLA 浮點倍速：開" else "WSOLA 浮點倍速：關",
+                        selected = wsolaOn,
+                        accentColor = GlassPalette.Green,
+                        onClick = {
+                            wsolaOn = !wsolaOn
+                            AerialPrefs.setWsolaEnabled(context, wsolaOn)
+                        },
+                    )
+                    GlassPillButton(
+                        text = "清除圖片快取 ($cacheMbText)",
+                        onClick = {
+                            BiliImageCache.clearCache()
+                            cacheMbText = "0.0 MB"
+                        },
+                    )
                 }
             }
         }
 
-        item {
-            SettingsCard(
-                title = "帳號與版本",
-                subtitle = "BiliGlass v${BuildConfig.VERSION_NAME} · 全架構通吃（arm64-v8a / armeabi-v7a / x86_64）· 支援手機、平板、Android TV 與各品牌盒子",
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassPillButton(text = "掃碼登入 / 切換帳號", accentColor = GlassPalette.BiliPink, onClick = onOpenLogin)
-                    GlassPillButton(text = "清除登入 Cookie", accentColor = GlassPalette.Red, onClick = onLogout)
-                }
+        // Bottommost focusable card: lock Down to prevent focus bouncing back to left nav rail
+        SettingsCard(
+            title = "帳號與版本",
+            subtitle = "BiliGlass v${BuildConfig.VERSION_NAME} · 全架構通吃（arm64-v8a / armeabi-v7a / x86_64）· 支援手機、平板、Android TV 與各品牌盒子",
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassPillButton(
+                    text = "掃碼登入 / 切換帳號",
+                    accentColor = GlassPalette.BiliPink,
+                    onClick = onOpenLogin,
+                    modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
+                )
+                GlassPillButton(
+                    text = "清除登入 Cookie",
+                    accentColor = GlassPalette.Red,
+                    onClick = onLogout,
+                    modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
+                )
             }
         }
     }
@@ -1499,12 +1645,27 @@ fun SettingsPage(
 private fun SettingsCard(
     title: String,
     subtitle: String,
+    onFocused: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
     GlassSurface(
         corner = 20.dp,
         fillColor = GlassPalette.Glass,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(bringIntoViewRequester)
+            .onFocusChanged { state ->
+                if (state.hasFocus) {
+                    if (onFocused != null) {
+                        onFocused()
+                    } else {
+                        scope.launch { bringIntoViewRequester.bringIntoView() }
+                    }
+                }
+            }
+            .focusGroup(),
     ) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BasicText(title, style = GlassType.Headline)

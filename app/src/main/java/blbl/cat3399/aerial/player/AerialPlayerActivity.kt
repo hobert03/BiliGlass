@@ -17,8 +17,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -37,6 +40,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -54,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -241,6 +246,8 @@ private fun AerialPlayerScreen(
 
     val playPauseFocus = remember { FocusRequester() }
     val drawerFocus = remember { FocusRequester() }
+    val drawerCloseFocus = remember { FocusRequester() }
+    val drawerTabFocus = remember { FocusRequester() }
     var danmakuViewRef by remember { mutableStateOf<DanmakuView?>(null) }
 
     fun showToast(msg: String) {
@@ -665,11 +672,13 @@ private fun AerialPlayerScreen(
         }
     }
 
-    // Ergonomic auto-focus: always land on Play/Pause when OSD opens (never Back!)
+    // Ergonomic auto-focus: grab focus into drawer on open/tab switch, restore to Play/Pause on close
     LaunchedEffect(osdVisible, drawerTab) {
         if (drawerTab != null) {
-            delay(80L)
-            runCatching { drawerFocus.requestFocus() }
+            delay(90L)
+            if (runCatching { drawerFocus.requestFocus() }.isFailure) {
+                runCatching { drawerTabFocus.requestFocus() }
+            }
         } else if (osdVisible) {
             delay(60L)
             runCatching { playPauseFocus.requestFocus() }
@@ -919,14 +928,22 @@ private fun AerialPlayerScreen(
             }
         }
 
-        // 5. Ergonomic Floating Liquid Glass OSD
+        // 5. Ergonomic Floating Liquid Glass OSD (focus-isolated whenever right drawer is open)
         AnimatedVisibility(
             visible = osdVisible,
             enter = fadeIn(tween(180, easing = GlassMotion.EaseOut)),
             exit = fadeOut(tween(200)),
             modifier = Modifier.fillMaxSize(),
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusProperties {
+                        canFocus = (drawerTab == null)
+                        onEnter = { if (drawerTab != null) cancelFocusChange() }
+                    }
+                    .focusGroup(),
+            ) {
                 // Soft edge gradients for contrast without blacking out the cinema frame
                 Box(
                     modifier = Modifier
@@ -1202,7 +1219,7 @@ private fun AerialPlayerScreen(
             }
         }
 
-        // 6. Right-side Ergonomic Liquid Glass Control Drawer
+        // 6. Right-side Ergonomic Liquid Glass Control Drawer (strict D-pad focus trap)
         AnimatedVisibility(
             visible = drawerTab != null,
             enter = slideInHorizontally(tween(240, easing = GlassMotion.Drawer)) { it } + fadeIn(tween(160)),
@@ -1210,6 +1227,15 @@ private fun AerialPlayerScreen(
             modifier = Modifier.align(Alignment.CenterEnd).padding(18.dp),
         ) {
             val tab = drawerTab ?: PlayerDrawerTab.Audio
+            val tabEntries = remember {
+                listOf(
+                    PlayerDrawerTab.Audio to "音質",
+                    PlayerDrawerTab.Quality to "畫質",
+                    PlayerDrawerTab.Speed to "倍速",
+                    PlayerDrawerTab.Parts to "選集",
+                    PlayerDrawerTab.Diag to "診斷",
+                )
+            }
             GlassSurface(
                 corner = 24.dp,
                 fillColor = GlassPalette.GlassDeep,
@@ -1222,22 +1248,46 @@ private fun AerialPlayerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         BasicText(tab.label, style = GlassType.Title)
-                        GlassPillButton(text = "關閉", onClick = { drawerTab = null })
+                        GlassPillButton(
+                            text = "關閉",
+                            onClick = { drawerTab = null },
+                            modifier = Modifier
+                                .focusRequester(drawerCloseFocus)
+                                .focusProperties {
+                                    up = FocusRequester.Cancel
+                                    left = FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                    down = drawerTabFocus
+                                },
+                        )
                     }
 
+                    val hasDrawerContent = when (tab) {
+                        PlayerDrawerTab.Audio -> bundle?.audioOptions.orEmpty().isNotEmpty()
+                        PlayerDrawerTab.Quality -> bundle?.videoOptions.orEmpty().any { allowDv || !it.isDolbyVision }
+                        PlayerDrawerTab.Speed -> true
+                        PlayerDrawerTab.Parts -> parts.size > 1 || bundle?.related.orEmpty().isNotEmpty()
+                        PlayerDrawerTab.Diag -> true
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            PlayerDrawerTab.Audio to "音質",
-                            PlayerDrawerTab.Quality to "畫質",
-                            PlayerDrawerTab.Speed to "倍速",
-                            PlayerDrawerTab.Parts to "選集",
-                            PlayerDrawerTab.Diag to "診斷",
-                        ).forEach { (t, label) ->
+                        tabEntries.forEachIndexed { tIdx, (t, label) ->
                             GlassPillButton(
                                 text = label,
                                 selected = t == tab,
                                 accentColor = if (t == PlayerDrawerTab.Audio && isDolbyActive) GlassPalette.DolbyGold else GlassPalette.Accent,
                                 onClick = { drawerTab = t },
+                                modifier = Modifier
+                                    .then(if (t == tab) Modifier.focusRequester(drawerTabFocus) else Modifier)
+                                    .focusProperties {
+                                        up = drawerCloseFocus
+                                        down = when {
+                                            !hasDrawerContent -> FocusRequester.Cancel
+                                            tab == PlayerDrawerTab.Diag -> drawerFocus
+                                            else -> FocusRequester.Default
+                                        }
+                                        if (tIdx == 0) left = FocusRequester.Cancel
+                                        if (tIdx == tabEntries.lastIndex) right = FocusRequester.Cancel
+                                    },
                             )
                         }
                     }
@@ -1248,8 +1298,8 @@ private fun AerialPlayerScreen(
                             if (audios.isEmpty()) {
                                 BasicText("此影片未提供獨立 DASH 音軌", style = GlassType.Callout)
                             } else {
-                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(audios, key = { it.id }) { opt ->
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                                    itemsIndexed(audios, key = { _, it -> it.id }) { idx, opt ->
                                         val kbps = (opt.bandwidth / 1000L).coerceAtLeast(0L)
                                         val isCur = activeAudio?.id == opt.id
                                         GlassPillButton(
@@ -1274,7 +1324,13 @@ private fun AerialPlayerScreen(
                                             },
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .then(if (isCur) Modifier.focusRequester(drawerFocus) else Modifier),
+                                                .then(if (idx == 0) Modifier.focusRequester(drawerFocus) else Modifier)
+                                                .focusProperties {
+                                                    left = FocusRequester.Cancel
+                                                    right = FocusRequester.Cancel
+                                                    if (idx == 0) up = drawerTabFocus
+                                                    if (idx == audios.lastIndex) down = FocusRequester.Cancel
+                                                },
                                         )
                                     }
                                 }
@@ -1288,8 +1344,8 @@ private fun AerialPlayerScreen(
                                 .values
                                 .map { it.maxBy { v -> v.bandwidth } }
                                 .sortedWith(compareByDescending<DashVideoOption> { it.qn }.thenByDescending { it.bandwidth })
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(videos, key = { "${it.qn}_${it.codecid}" }) { opt ->
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                                itemsIndexed(videos, key = { _, it -> "${it.qn}_${it.codecid}" }) { idx, opt ->
                                     val mbps = String.format(Locale.US, "%.1f Mbps", opt.bandwidth / 1_000_000.0)
                                     val isCur = activeVideo?.qn == opt.qn && activeVideo?.codecid == opt.codecid
                                     GlassPillButton(
@@ -1308,22 +1364,30 @@ private fun AerialPlayerScreen(
                                         },
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .then(if (isCur) Modifier.focusRequester(drawerFocus) else Modifier),
+                                            .then(if (idx == 0) Modifier.focusRequester(drawerFocus) else Modifier)
+                                            .focusProperties {
+                                                left = FocusRequester.Cancel
+                                                right = FocusRequester.Cancel
+                                                if (idx == 0) up = drawerTabFocus
+                                                if (idx == videos.lastIndex) down = FocusRequester.Cancel
+                                            },
                                     )
                                 }
                             }
                         }
 
                         PlayerDrawerTab.Speed -> {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
+                            val resizeModes = listOf(
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT to "自適應",
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "鋪滿裁剪",
+                                AspectRatioFrameLayout.RESIZE_MODE_FILL to "拉伸填滿",
+                            )
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                                 item { BasicText("畫面比例（適配電視 / 手機 / 平板）", style = GlassType.Headline) }
                                 item {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf(
-                                            AspectRatioFrameLayout.RESIZE_MODE_FIT to "自適應",
-                                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "鋪滿裁剪",
-                                            AspectRatioFrameLayout.RESIZE_MODE_FILL to "拉伸填滿",
-                                        ).forEach { (mode, lbl) ->
+                                        resizeModes.forEachIndexed { rIdx, (mode, lbl) ->
                                             GlassPillButton(
                                                 text = lbl,
                                                 selected = resizeMode == mode,
@@ -1332,39 +1396,58 @@ private fun AerialPlayerScreen(
                                                     resizeMode = mode
                                                     showToast("畫面比例：$lbl")
                                                 },
+                                                modifier = Modifier
+                                                    .then(if (rIdx == 0) Modifier.focusRequester(drawerFocus) else Modifier)
+                                                    .focusProperties {
+                                                        up = drawerTabFocus
+                                                        if (rIdx == 0) left = FocusRequester.Cancel
+                                                        if (rIdx == resizeModes.lastIndex) right = FocusRequester.Cancel
+                                                    },
                                             )
                                         }
                                     }
                                 }
                                 item { BasicText("彈幕顯示設定", style = GlassType.Headline) }
                                 item {
+                                    val dmBtns = listOf(
+                                        Triple("半透明", kotlin.math.abs(dmOpacity - 0.5f) < 0.05f) {
+                                            dmOpacity = 0.5f
+                                            AerialPrefs.setDanmakuOpacity(activity, 0.5f)
+                                        },
+                                        Triple("標準", kotlin.math.abs(dmOpacity - 0.85f) < 0.05f) {
+                                            dmOpacity = 0.85f
+                                            AerialPrefs.setDanmakuOpacity(activity, 0.85f)
+                                        },
+                                        Triple("高亮", kotlin.math.abs(dmOpacity - 1.0f) < 0.05f) {
+                                            dmOpacity = 1.0f
+                                            AerialPrefs.setDanmakuOpacity(activity, 1.0f)
+                                        },
+                                        Triple("半屏", kotlin.math.abs(dmArea - 0.45f) < 0.05f) {
+                                            dmArea = 0.45f
+                                            AerialPrefs.setDanmakuArea(activity, 0.45f)
+                                        },
+                                        Triple("全屏", kotlin.math.abs(dmArea - 1.0f) < 0.05f) {
+                                            dmArea = 1.0f
+                                            AerialPrefs.setDanmakuArea(activity, 1.0f)
+                                        },
+                                    )
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf(0.5f to "半透明", 0.85f to "標準", 1.0f to "高亮").forEach { (op, lbl) ->
+                                        dmBtns.forEachIndexed { dIdx, (lbl, sel, act) ->
                                             GlassPillButton(
                                                 text = lbl,
-                                                selected = kotlin.math.abs(dmOpacity - op) < 0.05f,
+                                                selected = sel,
                                                 accentColor = GlassPalette.BiliPink,
-                                                onClick = {
-                                                    dmOpacity = op
-                                                    AerialPrefs.setDanmakuOpacity(activity, op)
-                                                },
-                                            )
-                                        }
-                                        listOf(0.45f to "半屏", 0.75f to "大半屏", 1.0f to "全屏").forEach { (ar, lbl) ->
-                                            GlassPillButton(
-                                                text = lbl,
-                                                selected = kotlin.math.abs(dmArea - ar) < 0.05f,
-                                                accentColor = GlassPalette.BiliPink,
-                                                onClick = {
-                                                    dmArea = ar
-                                                    AerialPrefs.setDanmakuArea(activity, ar)
+                                                onClick = act,
+                                                modifier = Modifier.focusProperties {
+                                                    if (dIdx == 0) left = FocusRequester.Cancel
+                                                    if (dIdx == dmBtns.lastIndex) right = FocusRequester.Cancel
                                                 },
                                             )
                                         }
                                     }
                                 }
                                 item { BasicText("播放倍速（WSOLA 浮點保真）", style = GlassType.Headline) }
-                                items(listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)) { spd ->
+                                itemsIndexed(speeds) { sIdx, spd ->
                                     val isCur = speed == spd
                                     GlassPillButton(
                                         text = "${spd}x",
@@ -1379,19 +1462,25 @@ private fun AerialPlayerScreen(
                                         },
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .then(if (isCur) Modifier.focusRequester(drawerFocus) else Modifier),
+                                            .focusProperties {
+                                                left = FocusRequester.Cancel
+                                                right = FocusRequester.Cancel
+                                                if (sIdx == speeds.lastIndex) down = FocusRequester.Cancel
+                                            },
                                     )
                                 }
                             }
                         }
 
                         PlayerDrawerTab.Parts -> {
-                            val related = bundle?.related.orEmpty()
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (parts.size > 1) {
+                            val related = bundle?.related.orEmpty().take(12)
+                            val showParts = parts.size > 1
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                                if (showParts) {
                                     item { BasicText("分 P 選集 (${parts.size})", style = GlassType.Headline) }
-                                    items(parts, key = { it.cid }) { p ->
+                                    itemsIndexed(parts, key = { _, p -> p.cid }) { pIdx, p ->
                                         val isCur = p.cid == (bundle?.cid ?: cid)
+                                        val isVeryLast = pIdx == parts.lastIndex && related.isEmpty()
                                         GlassPillButton(
                                             text = "P${p.page} · ${p.title}",
                                             trailingText = formatDurationSec(p.durationSec),
@@ -1402,14 +1491,30 @@ private fun AerialPlayerScreen(
                                             },
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .then(if (isCur) Modifier.focusRequester(drawerFocus) else Modifier),
+                                                .then(if (pIdx == 0) Modifier.focusRequester(drawerFocus) else Modifier)
+                                                .focusProperties {
+                                                    left = FocusRequester.Cancel
+                                                    right = FocusRequester.Cancel
+                                                    if (pIdx == 0) up = drawerTabFocus
+                                                    if (isVeryLast) down = FocusRequester.Cancel
+                                                },
                                         )
                                     }
                                 }
                                 if (related.isNotEmpty()) {
                                     item { BasicText("相關推薦", style = GlassType.Headline) }
-                                    items(related.take(12), key = { it.stableKey() }) { card ->
-                                        RelatedVideoRow(card = card) {
+                                    itemsIndexed(related, key = { _, c -> c.stableKey() }) { rIdx, card ->
+                                        RelatedVideoRow(
+                                            card = card,
+                                            modifier = Modifier
+                                                .then(if (!showParts && rIdx == 0) Modifier.focusRequester(drawerFocus) else Modifier)
+                                                .focusProperties {
+                                                    left = FocusRequester.Cancel
+                                                    right = FocusRequester.Cancel
+                                                    if (!showParts && rIdx == 0) up = drawerTabFocus
+                                                    if (rIdx == related.lastIndex) down = FocusRequester.Cancel
+                                                },
+                                        ) {
                                             loadTarget(
                                                 nextBvid = card.bvid,
                                                 nextAid = card.aid ?: 0L,
@@ -1429,36 +1534,50 @@ private fun AerialPlayerScreen(
                         PlayerDrawerTab.Diag -> {
                             val fmt = activeAudioFormat
                             val vFmt = activeVideoFormat
-                            GlassSurface(corner = 16.dp, fillColor = GlassPalette.Glass) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    BasicText("實時音畫與解碼鏈路", style = GlassType.Headline.copy(color = GlassPalette.Accent))
-                                    BasicText(
-                                        text = buildString {
-                                            append("晶片平台：${chipProfile.socVendor} ${chipProfile.socModel} (${chipProfile.primaryAbi})\n")
-                                            append("目前音軌：${activeAudio?.labelHk ?: "未知"} (id=${activeAudio?.id ?: 0})\n")
-                                            append("音訊格式：${fmt?.sampleMimeType ?: activeAudio?.mimeType ?: "-"} (${fmt?.codecs ?: activeAudio?.codecs ?: "-"})\n")
-                                            append("聲道 / 採樣：${fmt?.channelCount ?: 0}ch / ${fmt?.sampleRate ?: 0} Hz\n")
-                                            append("音訊解碼器：$activeAudioDecoder\n")
-                                            append("影片解碼器：$activeVideoDecoder\n")
-                                            append("解析度：${vFmt?.width ?: activeVideo?.width ?: 0}×${vFmt?.height ?: activeVideo?.height ?: 0}\n")
-                                            append("解碼策略：${decoderMode.labelHk}")
-                                        },
-                                        style = GlassType.Callout,
+                            val modes = DolbyDecoderMode.entries
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                GlassSurface(corner = 16.dp, fillColor = GlassPalette.Glass) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        BasicText("實時音畫與解碼鏈路", style = GlassType.Headline.copy(color = GlassPalette.Accent))
+                                        BasicText(
+                                            text = buildString {
+                                                append("晶片平台：${chipProfile.socVendor} ${chipProfile.socModel} (${chipProfile.primaryAbi})\n")
+                                                append("目前音軌：${activeAudio?.labelHk ?: "未知"} (id=${activeAudio?.id ?: 0})\n")
+                                                append("音訊格式：${fmt?.sampleMimeType ?: activeAudio?.mimeType ?: "-"} (${fmt?.codecs ?: activeAudio?.codecs ?: "-"})\n")
+                                                append("聲道 / 採樣：${fmt?.channelCount ?: 0}ch / ${fmt?.sampleRate ?: 0} Hz\n")
+                                                append("音訊解碼器：$activeAudioDecoder\n")
+                                                append("影片解碼器：$activeVideoDecoder\n")
+                                                append("解析度：${vFmt?.width ?: activeVideo?.width ?: 0}×${vFmt?.height ?: activeVideo?.height ?: 0}\n")
+                                                append("解碼策略：${decoderMode.labelHk}")
+                                            },
+                                            style = GlassType.Callout,
+                                        )
+                                    }
+                                }
+                                BasicText("即時切換音訊解碼引擎", style = GlassType.Headline)
+                                modes.forEachIndexed { mIdx, mode ->
+                                    val isCur = decoderMode == mode
+                                    GlassPillButton(
+                                        text = mode.labelHk,
+                                        selected = isCur,
+                                        accentColor = GlassPalette.DolbyGold,
+                                        onClick = { switchDecoderModeLive(mode) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(if (mIdx == 0) Modifier.focusRequester(drawerFocus) else Modifier)
+                                            .focusProperties {
+                                                left = FocusRequester.Cancel
+                                                right = FocusRequester.Cancel
+                                                if (mIdx == 0) up = drawerTabFocus
+                                                if (mIdx == modes.lastIndex) down = FocusRequester.Cancel
+                                            },
                                     )
                                 }
-                            }
-                            BasicText("即時切換音訊解碼引擎", style = GlassType.Headline)
-                            DolbyDecoderMode.entries.forEach { mode ->
-                                val isCur = decoderMode == mode
-                                GlassPillButton(
-                                    text = mode.labelHk,
-                                    selected = isCur,
-                                    accentColor = GlassPalette.DolbyGold,
-                                    onClick = { switchDecoderModeLive(mode) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .then(if (isCur) Modifier.focusRequester(drawerFocus) else Modifier),
-                                )
                             }
                         }
                     }
@@ -1578,7 +1697,7 @@ private fun ErgonomicSeekBar(
 }
 
 @Composable
-private fun RelatedVideoRow(card: VideoCard, onClick: () -> Unit) {
+private fun RelatedVideoRow(card: VideoCard, modifier: Modifier = Modifier, onClick: () -> Unit) {
     GlassPillButton(
         text = card.title,
         trailingText = card.ownerName,
@@ -1593,6 +1712,6 @@ private fun RelatedVideoRow(card: VideoCard, onClick: () -> Unit) {
             )
         },
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     )
 }
