@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Deep tvOS obsidian-midnight gradient matching Aerial TV -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:startColor="#0D1629"
+                android:centerColor="#0A101D"
+                android:endColor="#060911"
+                android:type="linear" />
+        </shape>
+    </item>
+    <!-- Subtle luminous sapphire-glass top-right atmospheric bloom -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.82"
+                android:centerY="0.16"
+                android:gradientRadius="720dp"
+                android:startColor="#260A84FF"
+                android:centerColor="#0F38BDF8"
+                android:endColor="#00000000"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>
