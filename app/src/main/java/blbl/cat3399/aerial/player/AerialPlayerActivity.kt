@@ -83,11 +83,22 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import blbl.cat3399.aerial.audio.AerialDolbyRenderersFactory
 import blbl.cat3399.aerial.audio.ChipsetProfile
 import blbl.cat3399.aerial.audio.DolbyDecoderMode
+import blbl.cat3399.aerial.audio.DolbyVisionPolicy
+import blbl.cat3399.core.device.DeviceProfileEngine
+import blbl.cat3399.player.hdr.DisplayHdrCapabilityTier
+import blbl.cat3399.player.hdr.HdrCompatEngine
+import blbl.cat3399.player.hdr.HdrDeviceProfile
+import blbl.cat3399.player.hdr.HdrModePolicy
+import blbl.cat3399.player.hdr.VideoStreamDescriptor
+import blbl.cat3399.ui.foundation.TvFocusBoundary
+import blbl.cat3399.ui.foundation.TvOverlayHost
+import blbl.cat3399.ui.foundation.tvFocusGroup
 import blbl.cat3399.aerial.glass.BiliAsyncImage
 import blbl.cat3399.aerial.glass.GlassBadge
 import blbl.cat3399.aerial.glass.GlassGlyph
@@ -192,9 +203,29 @@ private fun AerialPlayerScreen(
     LaunchedEffect(systemDark) {
         GlassPalette.applyTheme(AerialPrefs.getVisualStyle(activity), AerialPrefs.getThemeMode(activity), systemDark)
     }
+    val deviceSnap = remember { DeviceProfileEngine.getSnapshot(activity) }
     val chipProfile = remember { ChipsetProfile.probe(activity) }
     val dvPolicy = remember { AerialPrefs.getDolbyVisionPolicy(activity) }
-    val allowDv = remember(chipProfile, dvPolicy) { chipProfile.canUseDolbyVision(dvPolicy) }
+    val hdrPolicy = remember(dvPolicy) {
+        when (dvPolicy) {
+            DolbyVisionPolicy.AUTO -> HdrModePolicy.AUTO
+            DolbyVisionPolicy.OFF -> HdrModePolicy.FORCE_OFF
+            DolbyVisionPolicy.FORCE_ON -> HdrModePolicy.FORCE_ON
+        }
+    }
+    var hdrProfile by remember {
+        mutableStateOf(HdrCompatEngine.peekCachedProfile() ?: HdrDeviceProfile.SafeSdrFallback)
+    }
+    LaunchedEffect(Unit) {
+        hdrProfile = HdrCompatEngine.probeOnce(activity)
+    }
+    val allowDv = remember(hdrProfile, hdrPolicy) {
+        when (hdrPolicy) {
+            HdrModePolicy.FORCE_OFF -> false
+            HdrModePolicy.FORCE_ON -> true
+            HdrModePolicy.AUTO -> hdrProfile.canPassthroughDolbyVision
+        }
+    }
 
     var bvid by remember { mutableStateOf(initBvid) }
     var aid by remember { mutableLongStateOf(initAid) }
@@ -277,7 +308,15 @@ private fun AerialPlayerScreen(
         } else {
             C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
         }
+        val trackSelector = DefaultTrackSelector(activity.applicationContext).apply {
+            parameters = HdrCompatEngine.applyToTrackSelectorParameters(
+                buildUponParameters(),
+                hdrProfile,
+                hdrPolicy,
+            ).build()
+        }
         return ExoPlayer.Builder(activity.applicationContext, renderers)
+            .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -586,6 +625,9 @@ private fun AerialPlayerScreen(
                     preferredCodec = AerialPrefs.getPreferredCodecMode(activity),
                     allowDolbyVision = allowDv,
                     profile = chipProfile,
+                    hdrProfile = hdrProfile,
+                    hdrPolicy = hdrPolicy,
+                    blockDvProfile5 = deviceSnap.recommended.blockDolbyVisionProfile5,
                 )
                 val pickedA = AerialDashResolver.pickBestAudio(
                     options = resolved.audioOptions,
@@ -928,7 +970,13 @@ private fun AerialPlayerScreen(
             }
         }
 
-        // 5. Ergonomic Floating Liquid Glass OSD (focus-isolated whenever right drawer is open)
+        // 5 & 6. OSD + Right-side Drawer hosted inside TvOverlayHost for deterministic focus trap & restore
+        TvOverlayHost(
+            overlayVisible = drawerTab != null,
+            onDismissOverlay = { drawerTab = null },
+            overlayInitialFocus = drawerFocus,
+            fallbackRestoreFocus = playPauseFocus,
+            content = {
         AnimatedVisibility(
             visible = osdVisible,
             enter = fadeIn(tween(180, easing = GlassMotion.EaseOut)),
@@ -1220,6 +1268,8 @@ private fun AerialPlayerScreen(
         }
 
         // 6. Right-side Ergonomic Liquid Glass Control Drawer (strict D-pad focus trap)
+            },
+            overlay = { _ ->
         AnimatedVisibility(
             visible = drawerTab != null,
             enter = slideInHorizontally(tween(240, easing = GlassMotion.Drawer)) { it } + fadeIn(tween(160)),
@@ -1239,7 +1289,10 @@ private fun AerialPlayerScreen(
             GlassSurface(
                 corner = 24.dp,
                 fillColor = GlassPalette.GlassDeep,
-                modifier = Modifier.fillMaxHeight().width(420.dp),
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(420.dp)
+                    .tvFocusGroup(TvFocusBoundary.All),
             ) {
                 Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -1338,8 +1391,22 @@ private fun AerialPlayerScreen(
                         }
 
                         PlayerDrawerTab.Quality -> {
-                            val videos = bundle?.videoOptions.orEmpty()
-                                .filter { allowDv || !it.isDolbyVision }
+                            val videos = HdrCompatEngine.preFilterStreams(
+                                candidates = bundle?.videoOptions.orEmpty(),
+                                profile = hdrProfile,
+                                policy = hdrPolicy,
+                                blockDvProfile5Override = deviceSnap.recommended.blockDolbyVisionProfile5,
+                                descriptorOf = { opt ->
+                                    VideoStreamDescriptor(
+                                        id = "${opt.qn}_${opt.codecid}_${opt.bandwidth}",
+                                        qn = opt.qn,
+                                        mimeType = opt.mimeType,
+                                        codecs = opt.codecs.ifBlank { null },
+                                        isHdr10OrHlg = opt.qn == 125,
+                                        isDolbyVision = opt.isDolbyVision,
+                                    )
+                                },
+                            ).map { it.item }
                                 .groupBy { "${it.qn}_${it.codecid}" }
                                 .values
                                 .map { it.maxBy { v -> v.bandwidth } }
@@ -1546,7 +1613,13 @@ private fun AerialPlayerScreen(
                                         BasicText("實時音畫與解碼鏈路", style = GlassType.Headline.copy(color = GlassPalette.Accent))
                                         BasicText(
                                             text = buildString {
-                                                append("晶片平台：${chipProfile.socVendor} ${chipProfile.socModel} (${chipProfile.primaryAbi})\n")
+                                                append("晶片平台：${deviceSnap.socModel} (${chipProfile.primaryAbi}) · ${deviceSnap.tier.labelHk}\n")
+                                                val hdrLabel = when (hdrProfile.capabilityTier) {
+                                                    DisplayHdrCapabilityTier.DUAL_DOLBY_VISION -> "DUAL_DOLBY_VISION"
+                                                    DisplayHdrCapabilityTier.HDR10_ONLY -> "HDR10_ONLY"
+                                                    DisplayHdrCapabilityTier.SDR_ONLY -> "SDR_ONLY"
+                                                }
+                                                append("HDR / DV：$hdrLabel (策略=${hdrPolicy.labelHk})\n")
                                                 append("目前音軌：${activeAudio?.labelHk ?: "未知"} (id=${activeAudio?.id ?: 0})\n")
                                                 append("音訊格式：${fmt?.sampleMimeType ?: activeAudio?.mimeType ?: "-"} (${fmt?.codecs ?: activeAudio?.codecs ?: "-"})\n")
                                                 append("聲道 / 採樣：${fmt?.channelCount ?: 0}ch / ${fmt?.sampleRate ?: 0} Hz\n")
@@ -1584,6 +1657,8 @@ private fun AerialPlayerScreen(
                 }
             }
         }
+            },
+        )
     }
 }
 

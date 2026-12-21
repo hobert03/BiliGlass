@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import blbl.cat3399.aerial.ui.AerialPrefs
 import blbl.cat3399.core.log.AppLog
+import blbl.cat3399.player.hdr.HdrCompatEngine
 
 enum class DolbyDecoderMode(val prefValue: String, val labelHk: String, val descHk: String) {
     PREFER_FFMPEG(
@@ -94,12 +95,17 @@ class AerialDolbyRenderersFactory(
                     requiresTunnelingDecoder,
                 )
             } else if (mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
-                // Fallback Dolby Vision Profile 8.1/8.4 base layer to hardware HEVC 10-bit when no DV codec exists
-                MediaCodecSelector.DEFAULT.getDecoderInfos(
-                    MimeTypes.VIDEO_H265,
-                    requiresSecureDecoder,
-                    requiresTunnelingDecoder,
-                )
+                // Fallback Dolby Vision Profile 8.1/8.4 base layer to hardware HEVC Main10 when no DV codec exists
+                val hdrProfile = HdrCompatEngine.peekCachedProfile()
+                if (hdrProfile == null || hdrProfile.hasHwHevcMain10) {
+                    MediaCodecSelector.DEFAULT.getDecoderInfos(
+                        MimeTypes.VIDEO_H265,
+                        requiresSecureDecoder,
+                        requiresTunnelingDecoder,
+                    )
+                } else {
+                    emptyList()
+                }
             } else {
                 emptyList()
             }

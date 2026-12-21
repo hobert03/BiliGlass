@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import blbl.cat3399.BlblApp
+import blbl.cat3399.core.device.DeviceProfileEngine
 import blbl.cat3399.core.net.BiliClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -37,8 +39,13 @@ object BiliImageCache {
     }
 
     private fun maxCacheBytes(): Int {
+        val recommendedMb = runCatching {
+            DeviceProfileEngine.getSnapshot(BlblApp.instance).recommended.imageCache.maxMemoryMb
+        }.getOrNull()
+        if (recommendedMb != null && recommendedMb > 0) {
+            return (recommendedMb.coerceIn(12, 64)) * 1024 * 1024
+        }
         val maxMem = Runtime.getRuntime().maxMemory().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        // Adaptive across 2GB TV sticks (12-20MB) and 6-16GB phones/tablets/flagship boxes (24-44MB)
         val upper = if (maxMem >= 384 * 1024 * 1024) 44 * 1024 * 1024 else 22 * 1024 * 1024
         return (maxMem / 12).coerceIn(12 * 1024 * 1024, upper)
     }
@@ -78,8 +85,11 @@ object BiliImageCache {
         return withContext(Dispatchers.IO) {
             runCatching {
                 val bytes = BiliClient.getBytes(url)
+                val preferRgb565 = runCatching {
+                    DeviceProfileEngine.getSnapshot(BlblApp.instance).recommended.imageCache.preferRgb565
+                }.getOrDefault(true)
                 val opts = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inPreferredConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
                 }
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                 if (bmp != null) bitmapCache.put(url, bmp)

@@ -53,3 +53,26 @@ This project builds upon and integrates the following open-source libraries, com
 ## 3. License Compatibility Note
 
 All third-party libraries bundled into the release APK are licensed under GPL-3.0-compatible licenses (GPL-3.0, LGPL-2.1+, Apache-2.0, MIT, BSD-3-Clause, and OFL-1.1 for font assets). In accordance with the **GNU General Public License v3.0**, the complete corresponding source code of BiliGlass is made available at `https://github.com/hobert03/BiliGlass`.
+
+
+# THIRD_PARTY_NOTICES.md — GPL-3.0 Compliance Patch
+
+Append the following entries to Section **1. Upstream & Reference Projects** of root `THIRD_PARTY_NOTICES.md` (all three upstream sources have been verified as **GPL-3.0 compatible**; no full libraries or extra Gradle dependencies were imported).
+
+---
+
+## Table Rows to Append to `THIRD_PARTY_NOTICES.md`
+
+| Project | License | Usage in BiliGlass |
+|---|---|---|
+| **[Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)** (`Copyright 2025 Kyant`) | **Apache-2.0** (GPL-3.0 compatible) | Minimal AGSL rounded-rectangle SDF edge refraction (`sdRoundedRect`, `gradSdRoundedRect`, `circleMap`) and directional specular rim highlight shader snippets adapted in `app/src/main/java/blbl/cat3399/ui/theme/BiliGlassThemeTokens.kt` (`MinimalLiquidGlassAgsl`). |
+| **[NEORUAA/Glasmio](https://github.com/NEORUAA/Glasmio)** | **Apache-2.0** (GPL-3.0 compatible) | Dark/light translucent glass surface alpha ratios (`0.54f` / `0.64f`), subtle hairline stroke tokens, and ambient specular highlight hierarchy ideas (`GlassTokens.kt`, `HighlightStyle.kt`) referenced in `app/src/main/java/blbl/cat3399/ui/theme/BiliGlassThemeTokens.kt` (`GlassOpticalTokens`). |
+| **[anilbeesetti/nextplayer](https://github.com/anilbeesetti/nextplayer)** (`Copyright Anil Beesetti and Next Player Contributors`) | **GPL-3.0** (GPL-3.0 compatible) | Dolby Vision RFC 6381 profile parsing (`dvhe`/`dvh1` Profile 5 vs. Profile 8 detection), `Display.HdrCapabilities` dynamic-range classification (`VideoDynamicRange.kt`, `DolbyVisionExtractorsFactory.kt`), and Media3 `DefaultTrackSelector` pre-filtering patterns adapted in `app/src/main/java/blbl/cat3399/player/hdr/HdrCompatEngine.kt`. |
+
+---
+
+## License Verification Summary (Audited on 2026-12-21)
+
+1. **`Kyant0/AndroidLiquidGlass`**: Root `LICENSE` is **Apache License, Version 2.0 (January 2004)**; `Shaders.kt` carries `Copyright 2025 Kyant` Apache-2.0 header. Preserved in `BiliGlassThemeTokens.kt`. Compatible with GPL-3.0 per FSF license compatibility matrix.
+2. **`NEORUAA/Glasmio`**: Root `LICENSE` is **Apache License, Version 2.0 (January 2004)**. Only design/optical parameter concepts were referenced (zero library code copied). Attributed in `BiliGlassThemeTokens.kt`. Compatible with GPL-3.0.
+3. **`anilbeesetti/nextplayer`**: Root `LICENSE` is **GNU General Public License Version 3 (29 June 2007)**. Adapted logic carries attribution header in `HdrCompatEngine.kt`. Directly compatible with BiliGlass's GPL-3.0 license.

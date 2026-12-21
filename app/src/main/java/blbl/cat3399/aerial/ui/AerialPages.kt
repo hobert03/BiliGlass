@@ -75,6 +75,15 @@ import blbl.cat3399.aerial.glass.GlassType
 import blbl.cat3399.aerial.glass.GlassVisualStyle
 import blbl.cat3399.aerial.glass.liquidGlassSurface
 import blbl.cat3399.core.api.BiliApi
+import blbl.cat3399.core.device.DeviceProfileEngine
+import blbl.cat3399.player.hdr.HdrCompatEngine
+import blbl.cat3399.player.hdr.HdrDeviceProfile
+import blbl.cat3399.player.hdr.DisplayHdrCapabilityTier
+import blbl.cat3399.ui.foundation.TvOverlayHost
+import blbl.cat3399.ui.foundation.TvScrollableSettingsColumn
+import blbl.cat3399.ui.foundation.tvBringIntoViewOnFocus
+import blbl.cat3399.ui.foundation.tvFocusGroup
+import blbl.cat3399.ui.foundation.TvFocusBoundary
 import blbl.cat3399.core.model.BangumiEpisode
 import blbl.cat3399.core.model.BangumiSeason
 import blbl.cat3399.core.model.BangumiSeasonDetail
@@ -420,7 +429,10 @@ fun BangumiPage(
     }
 
     val detailOpen = selectedDetail != null
-    Box(modifier = Modifier.fillMaxSize()) {
+    TvOverlayHost(
+        overlayVisible = detailOpen,
+        onDismissOverlay = { selectedDetail = null },
+        content = {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -483,20 +495,14 @@ fun BangumiPage(
             }
         }
 
-        // Slide-over Liquid Glass Episode Picker (isolated Dialog + explicit D-pad focus chain)
-        val detail = selectedDetail
-        if (detail != null) {
-            Dialog(
-                onDismissRequest = { selectedDetail = null },
-                properties = DialogProperties(
-                    usePlatformDefaultWidth = false,
-                    dismissOnBackPress = true,
-                    dismissOnClickOutside = true,
-                ),
-            ) {
+        // Slide-over Liquid Glass Episode Picker (hosted by TvOverlayHost for deterministic focus trap & restore)
+        },
+        overlay = { initialFocus ->
+            val detail = selectedDetail
+            if (detail != null) {
                 val followFocus = remember { FocusRequester() }
                 val closeFocus = remember { FocusRequester() }
-                val firstEpFocus = remember { FocusRequester() }
+                val firstEpFocus = initialFocus
                 val hasEpisodes = detail.episodes.isNotEmpty()
                 val topAnchorFocus = if (account.isLogin) followFocus else closeFocus
 
@@ -621,13 +627,13 @@ fun BangumiPage(
                         }
                     }
                 }
+            } else if (loadingDetail) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    GlassBadge("正在讀取劇集列表...", bgColor = GlassPalette.GlassDeep)
+                }
             }
-        } else if (loadingDetail) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                GlassBadge("正在讀取劇集列表...", bgColor = GlassPalette.GlassDeep)
-            }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -1322,8 +1328,13 @@ fun SettingsPage(
     onLogout: () -> Unit,
 ) {
     val context = LocalContext.current
+    val deviceSnap = remember { DeviceProfileEngine.getSnapshot(context) }
     val chip = remember { ChipsetProfile.probe(context, forceRefresh = true) }
     val caps = remember { AerialDolbyRenderersFactory.probeCapabilities(context) }
+    var hdrProfile by remember { mutableStateOf(HdrCompatEngine.peekCachedProfile() ?: HdrDeviceProfile.SafeSdrFallback) }
+    LaunchedEffect(Unit) {
+        hdrProfile = HdrCompatEngine.probeOnce(context)
+    }
     var dolbyMode by remember { mutableStateOf(AerialPrefs.getDolbyDecoderMode(context)) }
     var dvPolicy by remember { mutableStateOf(AerialPrefs.getDolbyVisionPolicy(context)) }
     var prefAudio by remember { mutableIntStateOf(AerialPrefs.preferredAudioId()) }
@@ -1340,28 +1351,37 @@ fun SettingsPage(
     val scrollState = rememberScrollState()
     val scrollScope = rememberCoroutineScope()
 
-    Column(
+    TvScrollableSettingsColumn(
+        scrollState = scrollState,
+        contentPadding = PaddingValues(bottom = 48.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .focusGroup()
-            .verticalScroll(scrollState)
-            .padding(bottom = 48.dp),
+        boundary = TvFocusBoundary(trapUp = true, trapDown = true, trapRight = true),
+        modifier = Modifier.fillMaxSize(),
     ) {
         BasicText("設定 · BiliGlass 全晶片版", style = GlassType.LargeTitle)
 
-        // Universal Multi-Chip Hardware & Dolby Diagnostics Card
+        // Universal Multi-Chip Hardware, DeviceTier & HDR/Dolby Diagnostics Card
         GlassSurface(
             corner = 20.dp,
             fillColor = GlassPalette.Glass,
             accentBorder = if (caps.canDecodeDolbyAtmos) GlassPalette.DolbyGold else GlassPalette.Accent,
             modifier = Modifier.fillMaxWidth(),
         ) {
+            val hdrTierLabel = when (hdrProfile.capabilityTier) {
+                DisplayHdrCapabilityTier.DUAL_DOLBY_VISION -> "雙杜比就緒 (DV)"
+                DisplayHdrCapabilityTier.HDR10_ONLY -> "HDR10 / HLG（DV P8 自動轉 HEVC Main10）"
+                DisplayHdrCapabilityTier.SDR_ONLY -> "SDR 直出"
+            }
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GlassGlyph(GlassIcon.Dolby, GlassPalette.DolbyGold, size = 22.dp)
                     BasicText("晶片硬件能力與杜比引擎檢測", style = GlassType.Title)
                     Spacer(Modifier.weight(1f))
+                    GlassBadge(
+                        text = deviceSnap.tier.labelHk,
+                        bgColor = GlassPalette.FillStrong,
+                        textColor = GlassPalette.Accent,
+                    )
                     GlassBadge(
                         text = if (caps.canDecodeDolbyAtmos) "杜比已就緒" else "標準音訊",
                         bgColor = if (caps.canDecodeDolbyAtmos) GlassPalette.DolbyBg else GlassPalette.FillStrong,
@@ -1371,6 +1391,8 @@ fun SettingsPage(
                 }
                 BasicText(
                     text = buildString {
+                        append("識別機型：${deviceSnap.manufacturer} ${deviceSnap.model} · SoC：${deviceSnap.socModel} (${deviceSnap.totalRamMb} MB)\n")
+                        append("分級：${deviceSnap.tier.name} · 顯示 HDR：$hdrTierLabel\n")
                         append(chip.hardwareSummaryHk)
                         append("\n系統 E-AC-3 解碼：${caps.systemEac3CodecName ?: "無"} · 內置 FFmpeg：${if (caps.ffmpegSupportsEac3) "可用 (${chip.primaryAbi})" else "不可用"}")
                     },
@@ -1618,12 +1640,25 @@ fun SettingsPage(
             }
         }
 
-        // Bottommost focusable card: lock Down to prevent focus bouncing back to left nav rail
+        // Bottommost focusable card: restore device defaults + login/logout + lock Down
         SettingsCard(
             title = "帳號與版本",
             subtitle = "BiliGlass v${BuildConfig.VERSION_NAME} · 全架構通吃（arm64-v8a / armeabi-v7a / x86_64）· 支援手機、平板、Android TV 與各品牌盒子",
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassPillButton(
+                    text = "一鍵恢復本機推薦配置",
+                    accentColor = GlassPalette.Accent,
+                    onClick = {
+                        AerialPrefs.restoreDeviceRecommendedDefaults(context)
+                        dolbyMode = AerialPrefs.getDolbyDecoderMode(context)
+                        dvPolicy = AerialPrefs.getDolbyVisionPolicy(context)
+                        onVisualStyleChanged(AerialPrefs.getVisualStyle(context))
+                        onThemeModeChanged(AerialPrefs.getThemeMode(context))
+                        onAmbientChanged(AerialPrefs.isAmbientBackdropEnabled(context))
+                    },
+                    modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
+                )
                 GlassPillButton(
                     text = "掃碼登入 / 切換帳號",
                     accentColor = GlassPalette.BiliPink,
@@ -1655,16 +1690,12 @@ private fun SettingsCard(
         fillColor = GlassPalette.Glass,
         modifier = Modifier
             .fillMaxWidth()
-            .bringIntoViewRequester(bringIntoViewRequester)
             .onFocusChanged { state ->
-                if (state.hasFocus) {
-                    if (onFocused != null) {
-                        onFocused()
-                    } else {
-                        scope.launch { bringIntoViewRequester.bringIntoView() }
-                    }
+                if (state.hasFocus && onFocused != null) {
+                    onFocused()
                 }
             }
+            .tvBringIntoViewOnFocus(bringIntoViewRequester)
             .focusGroup(),
     ) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

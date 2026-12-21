@@ -5,7 +5,12 @@ import blbl.cat3399.aerial.audio.DolbyDecoderMode
 import blbl.cat3399.aerial.audio.DolbyVisionPolicy
 import blbl.cat3399.aerial.glass.GlassThemeMode
 import blbl.cat3399.aerial.glass.GlassVisualStyle
+import blbl.cat3399.core.device.AudioDecodeRecommendation
+import blbl.cat3399.core.device.DeviceProfileEngine
+import blbl.cat3399.core.device.RecommendedDeviceDefaults
 import blbl.cat3399.core.net.BiliClient
+import blbl.cat3399.player.hdr.HdrModePolicy
+import blbl.cat3399.ui.theme.RenderEffectTier
 
 object AerialPrefs {
     private const val FILE = "aerial_bili_prefs"
@@ -21,6 +26,7 @@ object AerialPrefs {
     private const val KEY_DM_OPACITY = "dm_opacity"
     private const val KEY_DM_FONT_SP = "dm_font_sp"
     private const val KEY_DM_AREA = "dm_area"
+    private const val KEY_FIRST_RUN_PROFILE_APPLIED = "first_run_device_profile_applied"
 
     private fun sp(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -129,5 +135,69 @@ object AerialPrefs {
     fun danmakuEnabled(): Boolean = BiliClient.prefs.danmakuEnabled
     fun setDanmakuEnabled(enabled: Boolean) {
         BiliClient.prefs.danmakuEnabled = enabled
+    }
+
+    /**
+     * Applies [DeviceProfileEngine] recommended defaults once on first launch.
+     * Never overwrites settings that the user has already customized.
+     */
+    fun applyFirstRunDeviceDefaultsIfNeeded(context: Context): Boolean {
+        val prefs = sp(context)
+        if (prefs.getBoolean(KEY_FIRST_RUN_PROFILE_APPLIED, false)) return false
+        val snap = DeviceProfileEngine.getSnapshot(context)
+        writeRecommendedDefaults(context, snap.recommended, markOnlyMissing = true)
+        prefs.edit().putBoolean(KEY_FIRST_RUN_PROFILE_APPLIED, true).apply()
+        return true
+    }
+
+    /**
+     * One-click "Restore Recommended Settings" for the detected hardware tier.
+     */
+    fun restoreDeviceRecommendedDefaults(context: Context): RecommendedDeviceDefaults {
+        val snap = DeviceProfileEngine.getSnapshot(context)
+        val rec = DeviceProfileEngine.recommendedDefaults(snap.tier)
+        writeRecommendedDefaults(context, rec, markOnlyMissing = false)
+        sp(context).edit().putBoolean(KEY_FIRST_RUN_PROFILE_APPLIED, true).apply()
+        return rec
+    }
+
+    private fun writeRecommendedDefaults(
+        context: Context,
+        rec: RecommendedDeviceDefaults,
+        markOnlyMissing: Boolean,
+    ) {
+        val prefs = sp(context)
+        val editor = prefs.edit()
+        val style = if (rec.renderEffectTier == RenderEffectTier.PRESET_ANIM) {
+            GlassVisualStyle.M3_TONAL
+        } else {
+            GlassVisualStyle.LIQUID_GLASS
+        }
+        val theme = if (rec.preferDarkTheme) GlassThemeMode.DARK else GlassThemeMode.LIGHT
+        val dvPol = when (rec.hdrPolicy) {
+            HdrModePolicy.AUTO -> DolbyVisionPolicy.AUTO
+            HdrModePolicy.FORCE_OFF -> DolbyVisionPolicy.OFF
+            HdrModePolicy.FORCE_ON -> DolbyVisionPolicy.FORCE_ON
+        }
+        val audioMode = when (rec.audioDecode) {
+            AudioDecodeRecommendation.AUTO -> DolbyDecoderMode.AUTO_MS12_FFMPEG
+            AudioDecodeRecommendation.FFMPEG_SW -> DolbyDecoderMode.PREFER_FFMPEG
+        }
+        if (!markOnlyMissing || !prefs.contains(KEY_VISUAL_STYLE)) {
+            editor.putString(KEY_VISUAL_STYLE, style.prefValue)
+        }
+        if (!markOnlyMissing || !prefs.contains(KEY_THEME_MODE)) {
+            editor.putString(KEY_THEME_MODE, theme.prefValue)
+        }
+        if (!markOnlyMissing || !prefs.contains(KEY_AMBIENT_BACKDROP)) {
+            editor.putBoolean(KEY_AMBIENT_BACKDROP, rec.renderEffectTier != RenderEffectTier.PRESET_ANIM)
+        }
+        if (!markOnlyMissing || !prefs.contains(KEY_DV_POLICY)) {
+            editor.putString(KEY_DV_POLICY, dvPol.prefValue)
+        }
+        if (!markOnlyMissing || !prefs.contains(KEY_DOLBY_MODE)) {
+            editor.putString(KEY_DOLBY_MODE, audioMode.prefValue)
+        }
+        editor.apply()
     }
 }

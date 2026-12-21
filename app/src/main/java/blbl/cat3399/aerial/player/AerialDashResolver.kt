@@ -13,6 +13,10 @@ import blbl.cat3399.core.api.BiliApi
 import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.model.VideoCard
 import blbl.cat3399.core.net.BiliClient
+import blbl.cat3399.player.hdr.HdrCompatEngine
+import blbl.cat3399.player.hdr.HdrDeviceProfile
+import blbl.cat3399.player.hdr.HdrModePolicy
+import blbl.cat3399.player.hdr.VideoStreamDescriptor
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -28,6 +32,8 @@ data class DashVideoOption(
     val bandwidth: Long,
     val isDolbyVision: Boolean,
     val urls: List<String>,
+    val mimeType: String = "video/mp4",
+    val codecs: String = "",
 ) {
     val labelHk: String
         get() = qnLabelHk(qn)
@@ -209,6 +215,8 @@ object AerialDashResolver {
                     bandwidth = v.optLong("bandwidth", 0L),
                     isDolbyVision = isDv,
                     urls = urls,
+                    mimeType = mime.ifBlank { if (isDv) "video/dolby-vision" else "video/mp4" },
+                    codecs = codecs,
                 )
             }
 
@@ -321,8 +329,31 @@ object AerialDashResolver {
         preferredCodec: String,
         allowDolbyVision: Boolean = false,
         profile: ChipsetProfile? = null,
+        hdrProfile: HdrDeviceProfile? = HdrCompatEngine.peekCachedProfile(),
+        hdrPolicy: HdrModePolicy = HdrModePolicy.AUTO,
+        blockDvProfile5: Boolean = false,
     ): DashVideoOption? {
-        val dvFiltered = options.filter { allowDolbyVision || !it.isDolbyVision }.ifEmpty { options }
+        if (options.isEmpty()) return null
+        val dvFiltered = if (hdrProfile != null) {
+            HdrCompatEngine.preFilterStreams(
+                candidates = options,
+                profile = hdrProfile,
+                policy = hdrPolicy,
+                blockDvProfile5Override = blockDvProfile5,
+                descriptorOf = { opt ->
+                    VideoStreamDescriptor(
+                        id = "${opt.qn}_${opt.codecid}_${opt.bandwidth}",
+                        qn = opt.qn,
+                        mimeType = opt.mimeType,
+                        codecs = opt.codecs.ifBlank { null },
+                        isHdr10OrHlg = opt.qn == 125,
+                        isDolbyVision = opt.isDolbyVision,
+                    )
+                },
+            ).map { it.item }
+        } else {
+            options.filter { allowDolbyVision || !it.isDolbyVision }.ifEmpty { options }
+        }
         if (dvFiltered.isEmpty()) return null
 
         val prefUpper = preferredCodec.uppercase(Locale.US)

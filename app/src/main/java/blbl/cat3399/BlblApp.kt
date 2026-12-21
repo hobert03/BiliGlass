@@ -4,9 +4,12 @@ import android.app.Application
 import android.os.Build
 import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.core.log.CrashTracker
+import blbl.cat3399.core.device.DeviceProfileEngine
 import blbl.cat3399.core.emote.ReplyEmotePanelRepository
 import blbl.cat3399.core.net.BiliClient
 import blbl.cat3399.core.net.WebCookieMaintainer
+import blbl.cat3399.player.hdr.HdrCompatEngine
+import blbl.cat3399.aerial.ui.AerialPrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +29,12 @@ class BlblApp : Application() {
         )
         AppLog.i("BlblApp", "onCreate")
         BiliClient.init(this)
+        DeviceProfileEngine.init(this)
+        AerialPrefs.applyFirstRunDeviceDefaultsIfNeeded(this)
+        appScope.launch {
+            runCatching { HdrCompatEngine.probeOnce(this@BlblApp) }
+                .onFailure { AppLog.w("BlblApp", "HDR probe failed", it) }
+        }
         appScope.launch {
             runCatching { WebCookieMaintainer.ensureDailyMaintenance() }
                 .onFailure { AppLog.w("BlblApp", "daily maintenance failed", it) }
