@@ -54,10 +54,8 @@
 | 適配層級 | 裝置 / 晶片平台 | 架構與系統 | 實測與優化狀態 |
 |---|---|---|---|
 | **核心主力** | **RayNeo Pocket TV 2**（Amlogic `S905X5M`） | `armeabi-v7a` · Android TV 14 (API 34) | ✅ 主力開發與重點優化平台；主介面、三套主題熱切、動態 UP 主分類、FFmpeg 杜比全景聲、WSOLA 變速與診斷鏈路均已實機驗證通過 |
-| **次級優化** | **Amlogic S905 系列盒仔**（如 `S905L3` / `Mali-450`） | `armeabi-v7a` · Android 9 | ✅ 針對同系架構與低記憶體環境提供輕量實底 M3 模式、22 MB `RGB_565` 快取與自動編碼降級 |
+| **次級優化** | **Amlogic S905 系列盒仔**（如 `S905L3` / `Mali-450`） | `armeabi-v7a` · Android 9 | Not tested yet |
 | **通用相容驗證** | **TCL 客廳大電視**（MediaTek 平台） | `arm64-v8a` · Android TV | 🔄 基礎啟動、4K 排版與縮放已通過；深度雙杜比（DV/DA）與夜間深色主題持續實測中 |
-| **通用相容驗證** | **舊款投影儀**（HiSilicon `Hi3751v350/352`，2 GB RAM） | `armeabi-v7a` · Android 9 | 🔄 針對 2 GB 記憶體與低效能 GPU 啟用低 RAM 緩衝策略與 M3 實色省電模式相容驗證 |
-
 ---
 
 ## 四、編譯與建置
