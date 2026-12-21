@@ -21,8 +21,8 @@ android {
         applicationId = "blbl.cat3399"
         minSdk = 21
         targetSdk = 34
-        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 44
-        versionName = project.findProperty("versionName") as String? ?: "2.2.1-universal"
+        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 45
+        versionName = project.findProperty("versionName") as String? ?: "2.3-universal"
 
         vectorDrawables {
             useSupportLibrary = true
