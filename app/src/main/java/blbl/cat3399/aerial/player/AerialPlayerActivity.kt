@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,6 +100,9 @@ import blbl.cat3399.player.hdr.VideoStreamDescriptor
 import blbl.cat3399.ui.foundation.TvFocusBoundary
 import blbl.cat3399.ui.foundation.TvOverlayHost
 import blbl.cat3399.ui.foundation.tvFocusGroup
+import blbl.cat3399.ui.theme.BiliGlassBackdropBox
+import blbl.cat3399.ui.theme.BiliGlassTokens
+import blbl.cat3399.ui.theme.LocalBiliGlassVisualConfig
 import blbl.cat3399.aerial.glass.BiliAsyncImage
 import blbl.cat3399.aerial.glass.GlassBadge
 import blbl.cat3399.aerial.glass.GlassGlyph
@@ -843,9 +847,15 @@ private fun AerialPlayerScreen(
     val currentPartIdx = parts.indexOfFirst { it.cid == (bundle?.cid ?: cid) }
     val nextPart = if (currentPartIdx in 0 until parts.lastIndex) parts[currentPartIdx + 1] else null
 
-    // Adaptive OSD surface (honors Light/Dark & Liquid Glass / M3 Tonal)
+    val themeStyle = remember { AerialPrefs.getBiliGlassThemeStyle(activity) }
+    val playerVisualConfig = remember(themeStyle, systemDark, isPlaying) {
+        BiliGlassTokens.buildConfig(themeStyle, systemDark = systemDark, isPlayingVideo = isPlaying)
+    }
+
+    // Adaptive OSD surface (honors Light/Dark & Liquid Glass / GM3 Expressive)
     val osdGlass = GlassPalette.OsdSurface
 
+    CompositionLocalProvider(LocalBiliGlassVisualConfig provides playerVisualConfig) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1080,10 +1090,11 @@ private fun AerialPlayerScreen(
                     }
                 }
 
-                // Bottom Ergonomic Liquid Glass Dock
-                GlassSurface(
+                // Bottom Ergonomic Liquid Glass Dock (auto-downgrades to SEMI_REALTIME while video plays)
+                BiliGlassBackdropBox(
                     corner = 24.dp,
-                    fillColor = osdGlass,
+                    blurRadius = 22.dp,
+                    shadowElevation = 14.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
@@ -1659,6 +1670,7 @@ private fun AerialPlayerScreen(
         }
             },
         )
+    }
     }
 }
 

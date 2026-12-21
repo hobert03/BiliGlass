@@ -7,6 +7,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import blbl.cat3399.aerial.audio.AerialDolbyRenderersFactory
 import blbl.cat3399.aerial.audio.ChipsetProfile
 import blbl.cat3399.aerial.audio.DolbyVisionPolicy
 import blbl.cat3399.core.api.BiliApi
@@ -434,12 +435,31 @@ object AerialDashResolver {
     fun pickBestAudio(
         options: List<DashAudioOption>,
         preferredAudioId: Int,
+        allowDolbyAtmos: Boolean = AerialDolbyRenderersFactory.canPlayDolbyAtmos(),
     ): DashAudioOption? {
         if (options.isEmpty()) return null
-        return options.firstOrNull { it.id == preferredAudioId }
-            ?: options.firstOrNull { it.isDolby }
-            ?: options.firstOrNull { it.isFlac }
-            ?: options.maxByOrNull { it.bandwidth }
+        val playablePool = if (allowDolbyAtmos) {
+            options
+        } else {
+            options.filterNot { it.isDolby }.ifEmpty { options }
+        }
+        return playablePool.firstOrNull { it.id == preferredAudioId }
+            ?: playablePool.firstOrNull { it.isDolby && allowDolbyAtmos }
+            ?: playablePool.firstOrNull { it.isFlac }
+            ?: playablePool.filterNot { it.isDolby }.maxByOrNull { it.bandwidth }
+            ?: playablePool.maxByOrNull { it.bandwidth }
+    }
+
+    /** Fallback audio selector when a Dolby Atmos or FLAC track fails to initialize/play. */
+    fun nextFallbackAudio(
+        options: List<DashAudioOption>,
+        failed: DashAudioOption,
+    ): DashAudioOption? {
+        val candidates = options.filter { it != failed && (!failed.isDolby || !it.isDolby) }
+        if (candidates.isEmpty()) return null
+        return candidates.firstOrNull { !it.isDolby && it.isFlac }
+            ?: candidates.filterNot { it.isDolby || it.isFlac }.maxByOrNull { it.bandwidth }
+            ?: candidates.maxByOrNull { it.bandwidth }
     }
 
     /**

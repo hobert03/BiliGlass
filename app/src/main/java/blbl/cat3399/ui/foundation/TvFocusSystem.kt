@@ -33,8 +33,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -110,7 +114,8 @@ fun Modifier.tvFocusAnchor(
     this
         .focusRequester(requester)
         .onFocusChanged { state ->
-            if (state.isFocused) {
+            // Use hasFocus so wrapping a focusable card (e.g. GlassBangumiCard) still records its anchor
+            if (state.hasFocus) {
                 registry?.recordFocused(requester)
             }
         }
@@ -226,9 +231,20 @@ fun TvOverlayHost(
     LaunchedEffect(overlayVisible) {
         if (overlayVisible) {
             wasOverlayOpen = true
-            runCatching { overlayInitialFocus.requestFocus() }
+            // Wait for Popup window + Compose layout attachment before requesting focus
+            withFrameNanos { }
+            withFrameNanos { }
+            val focused = runCatching {
+                overlayInitialFocus.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (!focused) {
+                kotlinx.coroutines.delay(32L)
+                runCatching { overlayInitialFocus.requestFocus() }
+            }
         } else if (wasOverlayOpen) {
             wasOverlayOpen = false
+            withFrameNanos { }
             val restored = anchorRegistry.requestLastFocus()
             if (!restored && fallbackRestoreFocus != null) {
                 runCatching { fallbackRestoreFocus.requestFocus() }
@@ -241,34 +257,49 @@ fun TvOverlayHost(
         LocalTvFocusAnchorRegistry provides anchorRegistry,
     ) {
         Box(modifier = modifier.fillMaxSize()) {
-            // Underlying content layer: completely non-focusable while overlay is active.
+            // Underlying content layer: locked out while overlay Popup window is active.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .focusProperties {
-                        canFocus = !overlayVisible
-                    },
+                        canFocus = false
+                        onEnter = {
+                            if (overlayVisible) cancelFocusChange()
+                        }
+                    }
+                    .focusGroup(),
                 content = content,
             )
 
-            // Active overlay layer: traps all four edges and intercepts Back/Escape keys.
+            // Active overlay hosted in a dedicated focusable Popup window for true TV focus isolation.
             if (overlayVisible) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .tvFocusGroup(boundary = TvFocusBoundary.All)
-                        .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyUp &&
-                                (event.key == Key.Back || event.key == Key.Escape)
-                            ) {
-                                onDismissOverlay()
-                                true
-                            } else {
-                                false
-                            }
-                        },
+                Popup(
+                    alignment = Alignment.Center,
+                    onDismissRequest = onDismissOverlay,
+                    properties = PopupProperties(
+                        focusable = true,
+                        dismissOnBackPress = true,
+                        dismissOnClickOutside = false,
+                        clippingEnabled = false,
+                    ),
                 ) {
-                    overlay(overlayInitialFocus)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .tvFocusGroup(boundary = TvFocusBoundary.All)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyUp &&
+                                    (event.key == Key.Back || event.key == Key.Escape)
+                                ) {
+                                    onDismissOverlay()
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                    ) {
+                        overlay(overlayInitialFocus)
+                    }
                 }
             }
         }

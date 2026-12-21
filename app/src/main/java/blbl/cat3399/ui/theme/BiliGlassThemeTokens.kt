@@ -14,8 +14,10 @@
 
 package blbl.cat3399.ui.theme
 
+import androidx.compose.foundation.layout.fillMaxSize
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
+import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
@@ -40,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -48,10 +51,114 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
 import kotlin.math.PI
+
+/**
+ * Three user-selectable visual themes exposed in Settings:
+ * 1. [LIQUID_LIGHT]: iOS-style milky frosted separated capsule islands.
+ * 2. [LIQUID_DARK]: Anti-glare dark smoked liquid glass for large TVs.
+ * 3. [GM3_EXPRESSIVE]: Pure solid zero-blur Material 3 Expressive with warm grey-green / olive-green tonal steps.
+ */
+@Immutable
+enum class BiliGlassThemeStyle(val prefValue: String, val labelHk: String, val descHk: String) {
+    LIQUID_LIGHT("liquid_light", "液態玻璃 · 淺色", "iOS 乳白磨砂分離式膠囊島，透底高光與柔和浮空陰影"),
+    LIQUID_DARK("liquid_dark", "液態玻璃 · 深色", "大電視防刺眼深色煙燻液態玻璃，分離式膠囊結構"),
+    GM3_EXPRESSIVE("gm3_expressive", "GM3 Expressive 實底", "純實底零模糊連體圓角分組卡片，暖灰綠 / 深橄欖綠低飽和色階");
+
+    companion object {
+        fun fromPref(value: String?): BiliGlassThemeStyle =
+            entries.firstOrNull { it.prefValue == value } ?: LIQUID_LIGHT
+    }
+}
+
+/**
+ * Holder for the shared backdrop [GraphicsLayer] recorded by [BiliGlassBackdropHost].
+ * When `isPlayingVideo == true`, recording is skipped automatically to preserve 4K/DV/HDR pacing.
+ */
+class BiliGlassBackdropState(
+    val layer: GraphicsLayer,
+    var rootOffset: Offset = Offset.Zero,
+    var enabled: Boolean = true,
+)
+
+val LocalBiliGlassBackdropState = compositionLocalOf<BiliGlassBackdropState?> { null }
+
+/**
+ * Lightweight Compose Foundation backdrop host using `rememberGraphicsLayer()`.
+ * Wrap the main content canvas with this host so floating glass islands (nav rail,
+ * Bangumi episode drawer, player bottom bar) can sample real background pixels on API 33+.
+ * Automatically stops recording when `config.isPlayingVideo == true`.
+ */
+@Composable
+fun BiliGlassBackdropHost(
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    backdrop: @Composable BoxScope.() -> Unit,
+    overlay: @Composable BoxScope.() -> Unit,
+) {
+    val config = LocalBiliGlassVisualConfig.current
+    val canSample = enabled &&
+        !config.isPlayingVideo &&
+        config.effectiveTier == RenderEffectTier.REALTIME_GLASS &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    val graphicsLayer = rememberGraphicsLayer()
+    val state = remember(graphicsLayer) { BiliGlassBackdropState(layer = graphicsLayer) }
+    state.enabled = canSample
+
+    CompositionLocalProvider(LocalBiliGlassBackdropState provides state) {
+        Box(modifier = modifier) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { coords ->
+                        state.rootOffset = coords.positionInRoot()
+                    }
+                    .drawWithContent {
+                        if (state.enabled) {
+                            graphicsLayer.record {
+                                this@drawWithContent.drawContent()
+                            }
+                            drawLayer(graphicsLayer)
+                        } else {
+                            drawContent()
+                        }
+                    },
+                content = backdrop,
+            )
+            overlay()
+        }
+    }
+}
+
+/**
+ * M3 Expressive grouped-card rounded shape:
+ * outer corners = 22dp, inner abutting corners = 4dp (pair with 2dp gap).
+ */
+fun expressiveGroupShape(index: Int, count: Int): RoundedCornerShape {
+    val outer = 22.dp
+    val inner = 4.dp
+    val isFirst = index == 0
+    val isLast = index >= count - 1
+    return RoundedCornerShape(
+        topStart = if (isFirst) outer else inner,
+        topEnd = if (isFirst) outer else inner,
+        bottomStart = if (isLast) outer else inner,
+        bottomEnd = if (isLast) outer else inner,
+    )
+}
 
 /**
  * Three-level LOD rendering tier for BiliGlass surfaces.
@@ -204,6 +311,71 @@ object BiliGlassTokens {
         focusRim = accent,
     )
 
+    fun m3ExpressiveLight(accent: Color = Color(0xFF4F6B4E)): M3TonalTokens = M3TonalTokens(
+        isDark = false,
+        surfaceLowest = Color(0xFFF3F4EE),
+        surfaceLow = Color(0xFFE7EAE0),
+        surfaceContainer = Color(0xFFECEFE6),
+        surfaceHigh = Color(0xFFDEE4D4),
+        onSurface = Color(0xFF1D221C),
+        onSurfaceVariant = Color(0xFF535B50),
+        outlineSubtle = Color(0x2E4B5749),
+        pillContainer = Color(0xFFE3E7DC),
+        pillActiveContainer = Color(0xFFCDD9C7),
+        pillActiveContent = Color(0xFF1F361E),
+        pillFocusedBorder = accent,
+        accent = accent,
+        dolbyGold = Color(0xFF9C7214),
+    )
+
+    fun m3ExpressiveDark(accent: Color = Color(0xFFA6C8A0)): M3TonalTokens = M3TonalTokens(
+        isDark = true,
+        surfaceLowest = Color(0xFF111410),
+        surfaceLow = Color(0xFF181C16),
+        surfaceContainer = Color(0xFF20251D),
+        surfaceHigh = Color(0xFF2B3227),
+        onSurface = Color(0xFFE5EAE0),
+        onSurfaceVariant = Color(0xFFA9B2A3),
+        outlineSubtle = Color(0x3393A08D),
+        pillContainer = Color(0xFF1D221A),
+        pillActiveContainer = Color(0xFF33422F),
+        pillActiveContent = Color(0xFFDCEFD8),
+        pillFocusedBorder = accent,
+        accent = accent,
+        dolbyGold = Color(0xFFE0BD6A),
+    )
+
+    fun buildConfig(
+        style: BiliGlassThemeStyle,
+        systemDark: Boolean = false,
+        isPlayingVideo: Boolean = false,
+    ): BiliGlassVisualConfig {
+        val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        return when (style) {
+            BiliGlassThemeStyle.LIQUID_LIGHT -> BiliGlassVisualConfig(
+                tier = if (supportsAgsl) RenderEffectTier.REALTIME_GLASS else RenderEffectTier.SEMI_REALTIME,
+                isDark = false,
+                isPlayingVideo = isPlayingVideo,
+                m3Tonal = m3TonalLight(),
+                glassOptical = glassOpticalLight(),
+            )
+            BiliGlassThemeStyle.LIQUID_DARK -> BiliGlassVisualConfig(
+                tier = if (supportsAgsl) RenderEffectTier.REALTIME_GLASS else RenderEffectTier.SEMI_REALTIME,
+                isDark = true,
+                isPlayingVideo = isPlayingVideo,
+                m3Tonal = m3TonalDark(),
+                glassOptical = glassOpticalDark(),
+            )
+            BiliGlassThemeStyle.GM3_EXPRESSIVE -> BiliGlassVisualConfig(
+                tier = RenderEffectTier.PRESET_ANIM,
+                isDark = systemDark,
+                isPlayingVideo = isPlayingVideo,
+                m3Tonal = if (systemDark) m3ExpressiveDark() else m3ExpressiveLight(),
+                glassOptical = if (systemDark) glassOpticalDark() else glassOpticalLight(),
+            )
+        }
+    }
+
     fun buildConfig(
         tier: RenderEffectTier,
         isDark: Boolean,
@@ -294,6 +466,109 @@ half4 main(float2 coord) {
 }
 """
 
+    /**
+     * iOS 26-style Liquid Glass AGSL shader (API 33+):
+     * - Background vibrancy (saturation boost + subtle brightness lift)
+     * - Nonlinear convex-meniscus SDF edge lens refraction + subtle RGB chromatic dispersion
+     * - Surface-normal directional inner specular rim (strong top-left key light + soft bottom-right bounce)
+     */
+    const val REFRACTION_DISPERSION_AGSL: String = """
+uniform shader content;
+uniform float2 size;
+uniform float cornerRadius;
+uniform float refractionHeight;
+uniform float refractionAmount;
+uniform float dispersion;
+uniform float saturationBoost;
+uniform float brightnessLift;
+uniform float isLight;
+
+$ROUNDED_RECT_SDF
+
+float circleMap(float x) {
+    return 1.0 - sqrt(max(0.0, 1.0 - x * x));
+}
+
+half3 applyVibrancy(half3 rgb, float satBoost, float lift) {
+    float luma = dot(float3(rgb), float3(0.2126, 0.7152, 0.0722));
+    float3 boosted = mix(float3(luma), float3(rgb), satBoost) + float3(lift);
+    return half3(clamp(boosted, 0.0, 1.0));
+}
+
+half4 main(float2 coord) {
+    float2 halfSize = size * 0.5;
+    float2 centered = coord - halfSize;
+    float r = min(cornerRadius, min(halfSize.x, halfSize.y));
+    float sd = sdRoundedRect(centered, halfSize, r);
+    if (-sd >= refractionHeight) {
+        half4 base = content.eval(coord);
+        return half4(applyVibrancy(base.rgb, saturationBoost, brightnessLift), base.a);
+    }
+    sd = min(sd, 0.0);
+    float t = clamp(1.0 - (-sd / max(refractionHeight, 1.0)), 0.0, 1.0);
+    float edge = circleMap(t);
+    float smoothEdge = edge * edge * (3.0 - 2.0 * edge);
+    float d = mix(edge, smoothEdge, 0.55) * refractionAmount;
+    float gradRadius = min(r * 1.5, min(halfSize.x, halfSize.y));
+    float2 grad = gradSdRoundedRect(centered, halfSize, gradRadius);
+    // Nonlinear convex lens pull along inward normal + subtle radial edge magnification
+    float2 radialPull = centered * (-0.045 * edge);
+    float2 shift = -d * grad + radialPull;
+    float2 disp = edge * dispersion * grad;
+    half4 colR = content.eval(coord + shift + disp);
+    half4 colG = content.eval(coord + shift);
+    half4 colB = content.eval(coord + shift - disp);
+    half3 refracted = applyVibrancy(half3(colR.r, colG.g, colB.b), saturationBoost, brightnessLift);
+
+    // Directional specular rim driven by rounded-rect surface normal (top-left bright, bottom-right soft)
+    float2 lightDir = float2(-0.7071, -0.7071);
+    float topLeftSpec = pow(max(dot(grad, lightDir), 0.0), 2.2);
+    float bottomRightSpec = pow(max(dot(grad, -lightDir), 0.0), 2.6);
+    float rimMask = pow(t, 2.4);
+    float specAlpha = rimMask * (
+        topLeftSpec * mix(0.32, 0.52, isLight) +
+        bottomRightSpec * mix(0.10, 0.18, isLight)
+    );
+    half3 finalRgb = clamp(refracted + half3(specAlpha), half3(0.0), half3(1.0));
+    return half4(finalRgb, colG.a);
+}
+"""
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun createBackdropGlassEffect(
+        widthPx: Float,
+        heightPx: Float,
+        cornerRadiusPx: Float,
+        blurRadiusPx: Float,
+        refractionHeightPx: Float,
+        refractionAmountPx: Float,
+        dispersionPx: Float = 3.2f,
+        saturationBoost: Float = 1.30f,
+        brightnessLift: Float = 0.04f,
+        isLight: Boolean = true,
+    ): androidx.compose.ui.graphics.RenderEffect? {
+        if (widthPx <= 1f || heightPx <= 1f) return null
+        return runCatching {
+            val blur = RenderEffect.createBlurEffect(
+                blurRadiusPx.coerceAtLeast(1f),
+                blurRadiusPx.coerceAtLeast(1f),
+                Shader.TileMode.CLAMP,
+            )
+            val shader = RuntimeShader(REFRACTION_DISPERSION_AGSL).apply {
+                setFloatUniform("size", widthPx, heightPx)
+                setFloatUniform("cornerRadius", cornerRadiusPx)
+                setFloatUniform("refractionHeight", refractionHeightPx)
+                setFloatUniform("refractionAmount", refractionAmountPx)
+                setFloatUniform("dispersion", dispersionPx)
+                setFloatUniform("saturationBoost", saturationBoost)
+                setFloatUniform("brightnessLift", brightnessLift)
+                setFloatUniform("isLight", if (isLight) 1f else 0f)
+            }
+            val refract = RenderEffect.createRuntimeShaderEffect(shader, "content")
+            RenderEffect.createChainEffect(refract, blur).asComposeRenderEffect()
+        }.getOrNull()
+    }
+
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun createRefractionRenderEffect(
         widthPx: Float,
@@ -312,6 +587,181 @@ half4 main(float2 coord) {
             }
             RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
         }.getOrNull()
+    }
+}
+
+/**
+ * Crisp Liquid Glass floating container:
+ * Applies Gaussian blur + SDF refraction/dispersion AGSL ONLY to the sampled backdrop child layer
+ * so foreground text and icons remain razor-sharp.
+ */
+@Composable
+fun BiliGlassBackdropBox(
+    modifier: Modifier = Modifier,
+    corner: Dp = 26.dp,
+    shapeOverride: RoundedCornerShape? = null,
+    focused: Boolean = false,
+    selected: Boolean = false,
+    blurRadius: Dp = 24.dp,
+    shadowElevation: Dp = 6.dp,
+    accentBorder: Color? = null,
+    configOverride: BiliGlassVisualConfig? = null,
+    contentAlignment: Alignment = Alignment.TopStart,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val config = configOverride ?: LocalBiliGlassVisualConfig.current
+    val effectiveTier = config.effectiveTier
+    val backdropState = LocalBiliGlassBackdropState.current
+    val m3 = config.m3Tonal
+    val optical = config.glassOptical
+    val shape = shapeOverride ?: remember(corner) { RoundedCornerShape(corner) }
+    var myOffset by remember { mutableStateOf(Offset.Zero) }
+
+    val canUseBackdrop = backdropState != null &&
+        backdropState.enabled &&
+        effectiveTier == RenderEffectTier.REALTIME_GLASS &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    val fillColor = when (effectiveTier) {
+        RenderEffectTier.PRESET_ANIM -> when {
+            focused -> m3.surfaceHigh
+            selected -> m3.pillActiveContainer
+            else -> m3.surfaceContainer
+        }
+        else -> if (canUseBackdrop) {
+            if (config.isDark) {
+                Color(0xFF141820).copy(alpha = if (focused) 0.34f else 0.28f)
+            } else {
+                Color.White.copy(alpha = if (focused) 0.55f else 0.46f)
+            }
+        } else {
+            if (focused) optical.focusedFill else optical.containerFill
+        }
+    }
+
+    val rimColor = when {
+        focused -> accentBorder ?: m3.accent
+        accentBorder != null -> accentBorder
+        effectiveTier == RenderEffectTier.PRESET_ANIM -> m3.outlineSubtle
+        config.isDark -> Color.White.copy(alpha = 0.40f)
+        else -> Color.White.copy(alpha = 0.85f)
+    }
+
+    Box(
+        modifier = modifier
+            .onGloballyPositioned { coords -> myOffset = coords.positionInRoot() }
+            .graphicsLayer {
+                this.shape = shape
+                clip = true
+                this.shadowElevation = if (effectiveTier == RenderEffectTier.PRESET_ANIM) 0f else (shadowElevation * 0.65f).toPx()
+                this.ambientShadowColor = if (config.isDark) Color.Black.copy(alpha = 0.26f) else Color(0xFF1A2438).copy(alpha = 0.10f)
+                this.spotShadowColor = if (config.isDark) Color.Black.copy(alpha = 0.32f) else Color(0xFF1A2438).copy(alpha = 0.14f)
+            },
+        contentAlignment = contentAlignment,
+    ) {
+        // Layer 1: sampled & blurred/refracted backdrop ONLY (foreground stays sharp!)
+        if (canUseBackdrop && backdropState != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val rPx = corner.toPx()
+                            renderEffect = MinimalLiquidGlassAgsl.createBackdropGlassEffect(
+                                widthPx = size.width,
+                                heightPx = size.height,
+                                cornerRadiusPx = rPx,
+                                blurRadiusPx = blurRadius.toPx().coerceIn(22.dp.toPx(), 26.dp.toPx()),
+                                refractionHeightPx = (rPx * 0.65f).coerceIn(16f, 24f),
+                                refractionAmountPx = if (focused) 28f else 22f,
+                                dispersionPx = if (focused) 3.6f else 2.8f,
+                                saturationBoost = 1.32f,
+                                brightnessLift = if (config.isDark) 0.02f else 0.06f,
+                                isLight = !config.isDark,
+                            )
+                        }
+                    }
+                    .drawWithContent {
+                        val dx = backdropState.rootOffset.x - myOffset.x
+                        val dy = backdropState.rootOffset.y - myOffset.y
+                        translate(left = dx, top = dy) {
+                            drawLayer(backdropState.layer)
+                        }
+                    },
+            )
+        }
+        // Layer 2: bright frosted tint + subtle luminous sheen + crisp 1dp specular white rim
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(fillColor, shape)
+                .drawWithCache {
+                    val r = corner.toPx()
+                    val cr = CornerRadius(r, r)
+                    val strokePx = (if (focused) 1.8.dp else 1.dp).toPx()
+                    val inset = strokePx / 2f
+                    val innerCr = CornerRadius((r - inset).coerceAtLeast(0f))
+                    val strokeSize = Size(
+                        width = (size.width - strokePx).coerceAtLeast(0f),
+                        height = (size.height - strokePx).coerceAtLeast(0f),
+                    )
+                    val sheenBrush = if (effectiveTier != RenderEffectTier.PRESET_ANIM) {
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = if (config.isDark) 0.14f else 0.22f),
+                            0.30f to Color.Transparent,
+                            1f to if (config.isDark) Color.Black.copy(alpha = 0.12f) else Color.Transparent,
+                        )
+                    } else null
+                    val specularRimBrush = if (effectiveTier != RenderEffectTier.PRESET_ANIM && !focused && accentBorder == null) {
+                        if (config.isDark) {
+                            Brush.linearGradient(
+                                colorStops = arrayOf(
+                                    0f to Color.White.copy(alpha = 0.52f),
+                                    0.5f to Color.White.copy(alpha = 0.18f),
+                                    1f to Color.White.copy(alpha = 0.08f),
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height),
+                            )
+                        } else {
+                            Brush.linearGradient(
+                                colorStops = arrayOf(
+                                    0f to Color.White.copy(alpha = 0.94f),
+                                    0.5f to Color.White.copy(alpha = 0.85f),
+                                    1f to Color.White.copy(alpha = 0.72f),
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height),
+                            )
+                        }
+                    } else null
+
+                    onDrawWithContent {
+                        if (sheenBrush != null) {
+                            drawRoundRect(brush = sheenBrush, cornerRadius = cr)
+                        }
+                        if (specularRimBrush != null) {
+                            drawRoundRect(
+                                brush = specularRimBrush,
+                                topLeft = Offset(inset, inset),
+                                size = strokeSize,
+                                cornerRadius = innerCr,
+                                style = Stroke(width = strokePx),
+                            )
+                        } else {
+                            drawRoundRect(
+                                color = rimColor,
+                                topLeft = Offset(inset, inset),
+                                size = strokeSize,
+                                cornerRadius = innerCr,
+                                style = Stroke(width = strokePx),
+                            )
+                        }
+                    }
+                },
+        )
+        // Layer 3: razor-sharp foreground content
+        content()
     }
 }
 
@@ -358,6 +808,11 @@ fun Modifier.biliGlassSurface(
     }
 
     val shape = remember(corner) { RoundedCornerShape(corner) }
+    val backdropState = LocalBiliGlassBackdropState.current
+    val hasLiveBackdrop = backdropState != null &&
+        backdropState.enabled &&
+        effectiveTier == RenderEffectTier.REALTIME_GLASS &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val fillColor = when (effectiveTier) {
         RenderEffectTier.PRESET_ANIM -> when {
             focused -> m3.surfaceHigh
@@ -365,7 +820,12 @@ fun Modifier.biliGlassSurface(
             else -> m3.surfaceContainer
         }
         RenderEffectTier.SEMI_REALTIME,
-        RenderEffectTier.REALTIME_GLASS -> if (focused) optical.focusedFill else optical.containerFill
+        RenderEffectTier.REALTIME_GLASS -> if (hasLiveBackdrop) {
+            if (config.isDark) Color(0xFF1C1C1E).copy(alpha = if (focused) 0.34f else 0.26f)
+            else Color.White.copy(alpha = if (focused) 0.55f else 0.45f)
+        } else {
+            if (focused) optical.focusedFill else optical.containerFill
+        }
     }
 
     val borderColor = when {
@@ -387,8 +847,8 @@ fun Modifier.biliGlassSurface(
                     widthPx = size.width,
                     heightPx = size.height,
                     cornerRadiusPx = rPx,
-                    refractionHeightPx = (rPx * 0.65f).coerceIn(8f, 24f),
-                    refractionAmountPx = if (focused) 10f else 6f,
+                    refractionHeightPx = (rPx * 0.65f).coerceIn(16f, 24f),
+                    refractionAmountPx = if (focused) 20f else 16f,
                 )
             } else {
                 renderEffect = null

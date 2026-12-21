@@ -3,7 +3,9 @@
 package blbl.cat3399.aerial.audio
 
 import android.content.Context
+import android.media.MediaCodec
 import android.os.Handler
+import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
@@ -18,6 +20,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import blbl.cat3399.aerial.ui.AerialPrefs
 import blbl.cat3399.core.log.AppLog
 import blbl.cat3399.player.hdr.HdrCompatEngine
+import java.util.concurrent.ConcurrentHashMap
 
 enum class DolbyDecoderMode(val prefValue: String, val labelHk: String, val descHk: String) {
     PREFER_FFMPEG(
@@ -81,33 +84,43 @@ class AerialDolbyRenderersFactory(
             },
         )
         setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+            val isEac3Family = mimeType.equals(MimeTypes.AUDIO_E_AC3_JOC, ignoreCase = true) ||
+                mimeType.equals(MimeTypes.AUDIO_E_AC3, ignoreCase = true)
             val primary = MediaCodecSelector.DEFAULT.getDecoderInfos(
                 mimeType,
                 requiresSecureDecoder,
                 requiresTunnelingDecoder,
             )
-            if (primary.isNotEmpty()) {
-                primary
-            } else if (mimeType.equals(MimeTypes.AUDIO_E_AC3_JOC, ignoreCase = true)) {
-                MediaCodecSelector.DEFAULT.getDecoderInfos(
-                    MimeTypes.AUDIO_E_AC3,
-                    requiresSecureDecoder,
-                    requiresTunnelingDecoder,
-                )
-            } else if (mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
-                // Fallback Dolby Vision Profile 8.1/8.4 base layer to hardware HEVC Main10 when no DV codec exists
-                val hdrProfile = HdrCompatEngine.peekCachedProfile()
-                if (hdrProfile == null || hdrProfile.hasHwHevcMain10) {
+            val rawCandidates = when {
+                primary.isNotEmpty() -> primary
+                mimeType.equals(MimeTypes.AUDIO_E_AC3_JOC, ignoreCase = true) -> {
                     MediaCodecSelector.DEFAULT.getDecoderInfos(
-                        MimeTypes.VIDEO_H265,
+                        MimeTypes.AUDIO_E_AC3,
                         requiresSecureDecoder,
                         requiresTunnelingDecoder,
                     )
-                } else {
-                    emptyList()
                 }
+                mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) -> {
+                    // Fallback Dolby Vision Profile 8.1/8.4 base layer to hardware HEVC Main10 when no DV codec exists
+                    val hdrProfile = HdrCompatEngine.peekCachedProfile()
+                    if (hdrProfile == null || hdrProfile.hasHwHevcMain10) {
+                        MediaCodecSelector.DEFAULT.getDecoderInfos(
+                            MimeTypes.VIDEO_H265,
+                            requiresSecureDecoder,
+                            requiresTunnelingDecoder,
+                        )
+                    } else {
+                        emptyList()
+                    }
+                }
+                else -> emptyList()
+            }
+            if (isEac3Family) {
+                // Filter out broken/unlicensed OEM E-AC-3 MediaCodec stubs so ExoPlayer
+                // seamlessly falls back to FfmpegAudioRenderer instead of failing silently.
+                rawCandidates.filter { info -> isSystemCodecUsable(info.name) }
             } else {
-                emptyList()
+                rawCandidates
             }
         }
     }
@@ -122,7 +135,7 @@ class AerialDolbyRenderersFactory(
         eventListener: AudioRendererEventListener,
         out: ArrayList<Renderer>,
     ) {
-        val ffmpegAvailable = runCatching { FfmpegLibrary.isAvailable() }.getOrDefault(false)
+        val ffmpegAvailable = isFfmpegEac3Available()
         if (extensionRendererMode == EXTENSION_RENDERER_MODE_PREFER && ffmpegAvailable) {
             out.add(FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
             AppLog.i("AerialDolby", "Added FfmpegAudioRenderer (PREFER) ffmpeg=${FfmpegLibrary.getVersion()}")
@@ -137,7 +150,9 @@ class AerialDolbyRenderersFactory(
             eventListener,
             out,
         )
-        if (extensionRendererMode == EXTENSION_RENDERER_MODE_ON && ffmpegAvailable) {
+        // Always register FFmpeg behind MediaCodec when not PREFER so E-AC-3 JOC seamlessly
+        // falls back to software decode if system MediaCodec fails init or passthrough is unavailable.
+        if (extensionRendererMode != EXTENSION_RENDERER_MODE_PREFER && ffmpegAvailable) {
             out.add(FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
             AppLog.i("AerialDolby", "Added FfmpegAudioRenderer (FALLBACK) ffmpeg=${FfmpegLibrary.getVersion()}")
         }
@@ -149,17 +164,20 @@ class AerialDolbyRenderersFactory(
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink {
         val profile = ChipsetProfile.probe(context, forceRefresh = true)
-        // Downmix 5.1/7.1 to crisp 2.0 PCM on all stereo outputs (phones, tablets, stereo TVs,
-        // USB-C glasses, Bluetooth) so center-channel dialogue never disappears & AudioTrack never fails.
-        // Only bypass downmix when an HDMI AVR / eARC multichannel sink is active and not in FFmpeg-stereo mode.
-        val needStereoDownmix = !profile.hasMultichannelHdmi || decoderMode == DolbyDecoderMode.PREFER_FFMPEG
+        val supportsJocPassthrough = supportsEac3JocPassthrough(context)
+        val allowPassthrough = decoderMode == DolbyDecoderMode.SYSTEM_MS12_ONLY &&
+            profile.hasMultichannelHdmi &&
+            supportsJocPassthrough
+        // Only bypass stereo downmix / PCM capabilities when device explicitly reports
+        // ENCODING_E_AC3_JOC AND passthrough mode is active; otherwise decode to clean PCM.
+        val needStereoDownmix = !allowPassthrough
         val downmix = StereoDownmixAudioProcessor()
 
         val builder = DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(false)
 
-        if (enableWsola) {
+        if (enableWsola && !allowPassthrough) {
             val tempo = TempoAudioProcessor()
             val processors: Array<AudioProcessor> =
                 if (needStereoDownmix) arrayOf(downmix, tempo) else arrayOf(tempo)
@@ -168,25 +186,68 @@ class AerialDolbyRenderersFactory(
             builder.setAudioProcessors(arrayOf(downmix))
         }
 
-        if (needStereoDownmix) {
+        if (!allowPassthrough) {
             builder.setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
         }
+        AppLog.i(
+            "AerialDolby",
+            "AudioSink mode=$decoderMode hdmiMulti=${profile.hasMultichannelHdmi} jocPassthrough=$supportsJocPassthrough allowPassthrough=$allowPassthrough",
+        )
         return builder.build()
     }
 
     companion object {
+        private val codecProbeCache = ConcurrentHashMap<String, Boolean>()
+
+        private fun isSystemCodecUsable(codecName: String): Boolean {
+            return codecProbeCache.computeIfAbsent(codecName) { name ->
+                var codec: MediaCodec? = null
+                try {
+                    codec = MediaCodec.createByCodecName(name)
+                    true
+                } catch (t: Throwable) {
+                    AppLog.w("AerialDolby", "System codec $name failed init probe, falling back to FFmpeg: ${t.message}")
+                    false
+                } finally {
+                    runCatching { codec?.release() }
+                }
+            }
+        }
+
+        fun isFfmpegEac3Available(): Boolean = runCatching {
+            FfmpegLibrary.isAvailable() && (
+                FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_E_AC3) ||
+                    FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_E_AC3_JOC)
+                )
+        }.getOrDefault(false)
+
+        fun supportsEac3JocPassthrough(context: Context): Boolean = runCatching {
+            AudioCapabilities.getCapabilities(context).supportsEncoding(C.ENCODING_E_AC3_JOC)
+        }.getOrDefault(false)
+
+        /**
+         * Fast runtime check for whether this device can actually play Dolby Atmos (E-AC-3 JOC)
+         * via bundled FFmpeg, a usable system E-AC-3 MediaCodec, or explicit JOC passthrough.
+         */
+        fun canPlayDolbyAtmos(context: Context? = null): Boolean {
+            if (isFfmpegEac3Available()) return true
+            if (context != null && supportsEac3JocPassthrough(context)) return true
+            val sysDecoders = runCatching {
+                val joc = MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.AUDIO_E_AC3_JOC, false, false)
+                if (joc.isNotEmpty()) joc
+                else MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.AUDIO_E_AC3, false, false)
+            }.getOrDefault(emptyList())
+            return sysDecoders.any { isSystemCodecUsable(it.name) }
+        }
+
         fun probeCapabilities(context: Context): DolbyCapabilityReport {
             val profile = ChipsetProfile.probe(context, forceRefresh = true)
             val ffmpegAvail = runCatching { FfmpegLibrary.isAvailable() }.getOrDefault(false)
-            val ffmpegEac3 = runCatching {
-                ffmpegAvail && (
-                    FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_E_AC3) ||
-                        FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_E_AC3_JOC)
-                    )
-            }.getOrDefault(false)
+            val ffmpegEac3 = isFfmpegEac3Available()
+            val usableSystemEac3 = profile.systemEac3CodecName?.takeIf { isSystemCodecUsable(it) }
             return DolbyCapabilityReport(
-                hasSystemEac3 = profile.systemEac3CodecName != null,
-                systemEac3CodecName = profile.systemEac3CodecName,
+                hasSystemEac3 = usableSystemEac3 != null,
+                systemEac3CodecName = usableSystemEac3,
                 hasFfmpegLibrary = ffmpegAvail,
                 ffmpegSupportsEac3 = ffmpegEac3,
                 isUsbOrHeadphoneOutput = profile.isUsbOrHeadphoneOutput,
