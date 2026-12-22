@@ -1,8 +1,11 @@
 package blbl.cat3399.core.update
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import blbl.cat3399.BuildConfig
 import kotlinx.coroutines.CancellationException
@@ -111,14 +114,13 @@ object AppUpdater {
 
             val assets = json.optJSONArray("assets") ?: JSONArray()
             val chosen = selectBestApkAsset(assets)
-                ?: return@withContext CheckResult.Failure("找不到適用於本機的 APK 檔案")
-
-            val directUrl = chosen.optString("browser_download_url", "").trim()
-            if (directUrl.isBlank()) {
-                return@withContext CheckResult.Failure("更新下載連結為空")
-            }
-            val mirrorUrl = mirrorPrefix?.takeIf { it.isNotBlank() }?.let { prefix ->
-                prefix.trimEnd('/') + "/" + directUrl
+            val directUrl = chosen?.optString("browser_download_url", "")?.trim().orEmpty()
+            val mirrorUrl = if (directUrl.isNotBlank()) {
+                mirrorPrefix?.takeIf { it.isNotBlank() }?.let { prefix ->
+                    prefix.trimEnd('/') + "/" + directUrl
+                }
+            } else {
+                null
             }
 
             CheckResult.NewVersion(
@@ -126,10 +128,10 @@ object AppUpdater {
                     tagName = tagName,
                     versionName = remoteVersion,
                     body = json.optString("body", "").trim().ifBlank { "包含效能與穩定性改善。" },
-                    assetName = chosen.optString("name", "BiliGlass-$tagName.apk"),
+                    assetName = chosen?.optString("name", "").orEmpty().ifBlank { "BiliGlass-$tagName.apk" },
                     downloadUrl = directUrl,
                     mirrorDownloadUrl = mirrorUrl,
-                    sizeBytes = chosen.optLong("size", 0L),
+                    sizeBytes = chosen?.optLong("size", 0L) ?: 0L,
                     releaseHtmlUrl = json.optString("html_url", "").trim()
                         .ifBlank { "https://github.com/hobert03/BiliGlass/releases/latest" },
                 ),
@@ -217,7 +219,25 @@ object AppUpdater {
         throw lastError ?: IOException("下載更新失敗")
     }
 
+    /**
+     * Launches the system APK installer. On Android 8+, checks `canRequestPackageInstalls()` first
+     * and opens unknown-source settings if not granted. Throws a descriptive exception on failure.
+     */
     fun installApk(context: Context, apkFile: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            try {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}"),
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(permIntent)
+            } catch (_: ActivityNotFoundException) {
+                throw IllegalStateException("此裝置無安裝未知來源授權設定頁，請手動安裝或使用發布頁")
+            }
+            throw IllegalStateException("請先允許安裝未知來源應用後，再點擊「立即安裝」")
+        }
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
@@ -225,10 +245,13 @@ object AppUpdater {
         )
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        try {
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            throw IllegalStateException("此裝置無系統套件安裝器，請改用發布頁網址安裝")
+        }
     }
 
     fun formatSize(bytes: Long): String {

@@ -30,6 +30,8 @@ object AerialPrefs {
     private const val KEY_DM_FONT_SP = "dm_font_sp"
     private const val KEY_DM_AREA = "dm_area"
     private const val KEY_FIRST_RUN_PROFILE_APPLIED = "first_run_device_profile_applied"
+    private const val KEY_LAST_UPDATE_CHECK_AT_MS = "last_update_check_at_ms"
+    const val UPDATE_CHECK_INTERVAL_MS = 7L * 24L * 60L * 60L * 1000L
 
     private fun sp(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -123,6 +125,13 @@ object AerialPrefs {
 
     fun setSingleLoopEnabled(context: Context, enabled: Boolean) {
         sp(context).edit().putBoolean(KEY_SINGLE_LOOP, enabled).apply()
+    }
+
+    fun getLastUpdateCheckAtMs(context: Context): Long =
+        sp(context).getLong(KEY_LAST_UPDATE_CHECK_AT_MS, 0L)
+
+    fun setLastUpdateCheckAtMs(context: Context, timestampMs: Long) {
+        sp(context).edit().putLong(KEY_LAST_UPDATE_CHECK_AT_MS, timestampMs).apply()
     }
 
     fun isMatchFrameRateEnabled(context: Context): Boolean =

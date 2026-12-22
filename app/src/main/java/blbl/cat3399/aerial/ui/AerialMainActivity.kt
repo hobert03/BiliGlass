@@ -113,6 +113,7 @@ class AerialMainActivity : ComponentActivity() {
         const val EXTRA_OPEN_UP_MID = "open_up_mid"
         const val EXTRA_OPEN_UP_NAME = "open_up_name"
         const val EXTRA_OPEN_UP_FACE = "open_up_face"
+        internal var autoUpdateCheckedThisSession = false
     }
 
     private var accountRefreshKey by mutableIntStateOf(0)
@@ -265,6 +266,7 @@ private fun AerialMainRoot(
         updateScope.launch {
             when (val res = AppUpdater.checkLatestRelease()) {
                 is AppUpdater.CheckResult.NewVersion -> {
+                    AerialPrefs.setLastUpdateCheckAtMs(context, System.currentTimeMillis())
                     availableUpdate = res.info
                     downloadedApk = null
                     updateProgress = 0f
@@ -273,6 +275,7 @@ private fun AerialMainRoot(
                     updateStatusText = "發現新版本 ${res.info.tagName}"
                 }
                 AppUpdater.CheckResult.UpToDate -> {
+                    AerialPrefs.setLastUpdateCheckAtMs(context, System.currentTimeMillis())
                     if (!silent) updateStatusText = "目前已是最新版本 v${BuildConfig.VERSION_NAME}"
                 }
                 is AppUpdater.CheckResult.Failure -> {
@@ -284,7 +287,14 @@ private fun AerialMainRoot(
     }
 
     LaunchedEffect(Unit) {
-        triggerUpdateCheck(silent = true)
+        val now = System.currentTimeMillis()
+        val lastCheck = AerialPrefs.getLastUpdateCheckAtMs(context)
+        if (!AerialMainActivity.autoUpdateCheckedThisSession &&
+            now - lastCheck >= AerialPrefs.UPDATE_CHECK_INTERVAL_MS
+        ) {
+            AerialMainActivity.autoUpdateCheckedThisSession = true
+            triggerUpdateCheck(silent = true)
+        }
     }
 
     LaunchedEffect(refreshKey) {
@@ -544,11 +554,12 @@ private fun AerialMainRoot(
                                 val targetUrl = info.releaseHtmlUrl.ifBlank {
                                     "https://github.com/hobert03/BiliGlass/releases/latest"
                                 }
-                                var noBrowserFallback by remember(targetUrl) { mutableStateOf(false) }
-                                val qrBitmap = remember(targetUrl, noBrowserFallback) {
-                                    if (!noBrowserFallback) null
+                                val hasApkAsset = info.downloadUrl.isNotBlank()
+                                var showUrlFallback by remember(targetUrl) { mutableStateOf(!hasApkAsset) }
+                                val qrBitmap = remember(targetUrl, showUrlFallback) {
+                                    if (!showUrlFallback) null
                                     else runCatching {
-                                        val size = 260
+                                        val size = 240
                                         val matrix = MultiFormatWriter().encode(
                                             targetUrl,
                                             BarcodeFormat.QR_CODE,
@@ -568,14 +579,44 @@ private fun AerialMainRoot(
                                         }
                                     }.getOrNull()
                                 }
-                                if (noBrowserFallback) {
+                                if (isDownloadingUpdate || downloadedApk != null) {
+                                    val pct = (updateProgress * 100f).toInt().coerceIn(0, 100)
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(8.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(Color.White.copy(alpha = 0.16f)),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(if (downloadedApk != null) 1f else updateProgress.coerceIn(0f, 1f))
+                                                    .fillMaxHeight()
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(GlassPalette.Accent),
+                                            )
+                                        }
+                                        BasicText(
+                                            text = if (downloadedApk != null) "下載完成，請點擊「立即安裝」" else "下載進度：$pct%",
+                                            style = GlassType.Caption.copy(color = GlassPalette.SecondaryLabel),
+                                        )
+                                    }
+                                }
+                                if (!updateError.isNullOrBlank()) {
+                                    BasicText(
+                                        text = updateError.orEmpty(),
+                                        style = GlassType.Caption.copy(color = GlassPalette.Red),
+                                    )
+                                }
+                                if (showUrlFallback) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         BasicText(
-                                            text = "此裝置無可用瀏覽器，請掃碼或手動開啟以下網址：",
+                                            text = if (!hasApkAsset) "此版本未附帶 APK，請前往發布頁下載：" else "備用發布頁網址（可掃碼開啟）：",
                                             style = GlassType.Caption.copy(color = visualConfig.m3Tonal.onSurfaceVariant),
                                         )
                                         BasicText(
@@ -587,8 +628,8 @@ private fun AerialMainRoot(
                                                 bitmap = bmp.asImageBitmap(),
                                                 contentDescription = "GitHub Release QR Code",
                                                 modifier = Modifier
-                                                    .size(160.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .size(140.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
                                                     .background(Color.White)
                                                     .padding(6.dp),
                                             )
@@ -601,25 +642,79 @@ private fun AerialMainRoot(
                                 ) {
                                     GlassPillButton(
                                         text = "稍後",
-                                        onClick = { showUpdateDialog = false },
-                                    )
-                                    GlassPillButton(
-                                        text = "前往 GitHub 發布頁",
-                                        selected = true,
-                                        accentColor = GlassPalette.Accent,
-                                        modifier = Modifier.focusRequester(initialFocus),
                                         onClick = {
-                                            try {
-                                                val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                }
-                                                context.startActivity(viewIntent)
-                                                showUpdateDialog = false
-                                            } catch (_: ActivityNotFoundException) {
-                                                noBrowserFallback = true
-                                            }
+                                            downloadJob?.cancel()
+                                            downloadJob = null
+                                            isDownloadingUpdate = false
+                                            showUpdateDialog = false
                                         },
                                     )
+                                    if (showUrlFallback && !hasApkAsset) {
+                                        GlassPillButton(
+                                            text = "前往發布頁",
+                                            selected = true,
+                                            accentColor = GlassPalette.Accent,
+                                            modifier = Modifier.focusRequester(initialFocus),
+                                            onClick = {
+                                                try {
+                                                    val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                    context.startActivity(viewIntent)
+                                                    showUpdateDialog = false
+                                                } catch (_: ActivityNotFoundException) {
+                                                    updateError = "此裝置無可用瀏覽器，請掃碼或手動開啟上方網址"
+                                                }
+                                            },
+                                        )
+                                    } else {
+                                        val primaryLabel = when {
+                                            downloadedApk != null -> "立即安裝"
+                                            isDownloadingUpdate -> "下載中 ${(updateProgress * 100f).toInt()}%"
+                                            else -> "下載更新"
+                                        }
+                                        GlassPillButton(
+                                            text = primaryLabel,
+                                            selected = true,
+                                            accentColor = GlassPalette.Accent,
+                                            modifier = Modifier.focusRequester(initialFocus),
+                                            onClick = {
+                                                val ready = downloadedApk
+                                                if (ready != null) {
+                                                    runCatching { AppUpdater.installApk(context, ready) }
+                                                        .onFailure {
+                                                            updateError = it.message ?: "無法啟動安裝器"
+                                                            showUrlFallback = true
+                                                        }
+                                                } else if (!isDownloadingUpdate) {
+                                                    isDownloadingUpdate = true
+                                                    updateError = null
+                                                    updateProgress = 0f
+                                                    downloadJob = updateScope.launch {
+                                                        runCatching {
+                                                            AppUpdater.downloadApk(context, info) { p ->
+                                                                updateProgress = p
+                                                            }
+                                                        }.onSuccess { file ->
+                                                            downloadedApk = file
+                                                            isDownloadingUpdate = false
+                                                            runCatching { AppUpdater.installApk(context, file) }
+                                                                .onFailure {
+                                                                    updateError = it.message ?: "無法啟動安裝器"
+                                                                    showUrlFallback = true
+                                                                }
+                                                        }.onFailure { err ->
+                                                            if (err !is kotlinx.coroutines.CancellationException) {
+                                                                isDownloadingUpdate = false
+                                                                updateError = "下載失敗：${err.message ?: "網路錯誤"}"
+                                                                showUrlFallback = true
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
