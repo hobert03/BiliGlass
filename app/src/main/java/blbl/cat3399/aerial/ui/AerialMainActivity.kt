@@ -1,7 +1,15 @@
 package blbl.cat3399.aerial.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.MultiFormatWriter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.Crossfade
@@ -225,9 +233,10 @@ private fun AerialMainRoot(
         val syncedMode = when (glassThemeStyle) {
             BiliGlassThemeStyle.LIQUID_LIGHT -> blbl.cat3399.aerial.glass.GlassThemeMode.LIGHT
             BiliGlassThemeStyle.LIQUID_DARK -> blbl.cat3399.aerial.glass.GlassThemeMode.DARK
-            BiliGlassThemeStyle.GM3_EXPRESSIVE -> themeMode
+            BiliGlassThemeStyle.GAPPS_LIGHT -> blbl.cat3399.aerial.glass.GlassThemeMode.LIGHT
+            BiliGlassThemeStyle.GAPPS_DARK -> blbl.cat3399.aerial.glass.GlassThemeMode.DARK
         }
-        val syncedStyle = if (glassThemeStyle == BiliGlassThemeStyle.GM3_EXPRESSIVE) {
+        val syncedStyle = if (glassThemeStyle.isGapps) {
             blbl.cat3399.aerial.glass.GlassVisualStyle.M3_TONAL
         } else {
             visualStyle
@@ -295,7 +304,7 @@ private fun AerialMainRoot(
         }
     }
 
-    val rootBg = if (glassThemeStyle == BiliGlassThemeStyle.GM3_EXPRESSIVE) {
+    val rootBg = if (glassThemeStyle.isGapps) {
         visualConfig.m3Tonal.surfaceLowest
     } else {
         GlassPalette.Background
@@ -335,9 +344,9 @@ private fun AerialMainRoot(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(rootBg),
-                    enabled = glassThemeStyle != BiliGlassThemeStyle.GM3_EXPRESSIVE,
+                    enabled = !glassThemeStyle.isGapps,
                     backdrop = {
-                        if (ambientEnabled && glassThemeStyle != BiliGlassThemeStyle.GM3_EXPRESSIVE) {
+                        if (ambientEnabled && !glassThemeStyle.isGapps) {
                             AmbientCoverBackdrop(coverUrl = focusedCover)
                         }
                         // Main Content Canvas (full-bleed so content genuinely passes behind the floating capsule island)
@@ -379,15 +388,13 @@ private fun AerialMainRoot(
                                         onCoverFocused = { focusedCover = it },
                                         onOpenLogin = onOpenLogin,
                                     )
-                                    MainTab.Settings -> SettingsPage(
+                                    MainTab.Settings -> MasterDetailSettingsPage(
                                         ambientEnabled = ambientEnabled,
                                         onAmbientChanged = { ambientEnabled = it },
-                                        visualStyle = visualStyle,
                                         onVisualStyleChanged = {
                                             visualStyle = it
                                             glassThemeStyle = AerialPrefs.getBiliGlassThemeStyle(context)
                                         },
-                                        themeMode = themeMode,
                                         onThemeModeChanged = {
                                             themeMode = it
                                             glassThemeStyle = AerialPrefs.getBiliGlassThemeStyle(context)
@@ -474,136 +481,16 @@ private fun AerialMainRoot(
                 val info = availableUpdate
                 val upTarget = pendingUpSpace
                 if (upOverlayOpen && upTarget != null) {
-                    LaunchedEffect(upTarget.mid, upSpaceLoading) {
-                        withFrameNanos { }
-                        runCatching { initialFocus.requestFocus() }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0xB8000000)),
-                        contentAlignment = Alignment.CenterEnd,
-                    ) {
-                        BiliGlassBackdropBox(
-                            corner = 24.dp,
-                            blurRadius = 24.dp,
-                            shadowElevation = 20.dp,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .width(520.dp)
-                                .padding(16.dp)
-                                .tvFocusGroup(TvFocusBoundary.All),
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxSize().padding(20.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    if (!upTarget.face.isNullOrBlank()) {
-                                        BiliAsyncImage(
-                                            url = upTarget.face,
-                                            resizeSuffix = "@120w_120h_1c.webp",
-                                            modifier = Modifier.size(36.dp).clip(CircleShape),
-                                        )
-                                    }
-                                    BasicText(
-                                        text = "${upTarget.name} · 投稿影片",
-                                        style = GlassType.Title,
-                                        maxLines = 1,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    GlassPillButton(
-                                        text = "關閉",
-                                        onClick = onDismissUpSpace,
-                                        modifier = Modifier.focusRequester(initialFocus),
-                                    )
-                                }
-                                when {
-                                    upSpaceLoading -> BasicText("正在載入 UP 主投稿影片...", style = GlassType.Callout)
-                                    upSpaceError != null -> BasicText("載入失敗：$upSpaceError", style = GlassType.Callout)
-                                    upSpaceVideos.isEmpty() -> BasicText("暫無公開投稿影片", style = GlassType.Callout)
-                                    else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        itemsIndexed(
-                                            upSpaceVideos,
-                                            key = { _, card -> card.stableKey() },
-                                            contentType = { _, _ -> "up_video" },
-                                        ) { _, card ->
-                                            val rowInteraction = remember { MutableInteractionSource() }
-                                            val rowFocused by rowInteraction.collectIsFocusedAsState()
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(
-                                                        if (rowFocused) visualConfig.m3Tonal.accent.copy(alpha = 0.22f)
-                                                        else Color.White.copy(alpha = 0.08f),
-                                                    )
-                                                    .tvInteractive(
-                                                        interactionSource = rowInteraction,
-                                                        onClick = {
-                                                            onDismissUpSpace()
-                                                            onPlayVideo(card)
-                                                        },
-                                                    )
-                                                    .padding(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(width = 108.dp, height = 60.dp)
-                                                        .clip(RoundedCornerShape(10.dp)),
-                                                ) {
-                                                    BiliAsyncImage(
-                                                        url = card.coverUrl,
-                                                        resizeSuffix = "@320w_180h_1c.webp",
-                                                        modifier = Modifier.fillMaxSize(),
-                                                    )
-                                                    val dur = formatDurationSec(card.durationSec)
-                                                    if (dur.isNotEmpty()) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .align(Alignment.BottomEnd)
-                                                                .padding(4.dp)
-                                                                .clip(RoundedCornerShape(6.dp))
-                                                                .background(Color.Black.copy(alpha = 0.68f))
-                                                                .padding(horizontal = 5.dp, vertical = 2.dp),
-                                                        ) {
-                                                            BasicText(dur, style = GlassType.Badge.copy(color = Color.White))
-                                                        }
-                                                    }
-                                                }
-                                                Column(
-                                                    modifier = Modifier.weight(1f),
-                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                                ) {
-                                                    BasicText(
-                                                        text = card.title,
-                                                        style = GlassType.Body.copy(
-                                                            color = if (rowFocused) visualConfig.m3Tonal.accent else visualConfig.m3Tonal.onSurface,
-                                                        ),
-                                                        maxLines = 2,
-                                                    )
-                                                    val views = formatCountHk(card.view)
-                                                    if (views.isNotEmpty()) {
-                                                        BasicText(
-                                                            text = "$views 觀看",
-                                                            style = GlassType.Caption.copy(color = visualConfig.m3Tonal.onSurfaceVariant),
-                                                            maxLines = 1,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    AerialUpChannelPage(
+                        mid = upTarget.mid,
+                        initName = upTarget.name,
+                        initFace = upTarget.face,
+                        onBack = onDismissUpSpace,
+                        onPlayVideo = { card ->
+                            onDismissUpSpace()
+                            onPlayVideo(card)
+                        },
+                    )
                 } else if (updateOverlayOpen && info != null) {
                     LaunchedEffect(info.tagName) {
                         withFrameNanos { }
@@ -654,35 +541,59 @@ private fun AerialMainRoot(
                                         style = GlassType.Callout,
                                     )
                                 }
-                                if (isDownloadingUpdate || downloadedApk != null) {
-                                    val pct = (updateProgress * 100f).toInt().coerceIn(0, 100)
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(8.dp)
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(Color.White.copy(alpha = 0.16f)),
-                                        ) {
-                                            Box(
+                                val targetUrl = info.releaseHtmlUrl.ifBlank {
+                                    "https://github.com/hobert03/BiliGlass/releases/latest"
+                                }
+                                var noBrowserFallback by remember(targetUrl) { mutableStateOf(false) }
+                                val qrBitmap = remember(targetUrl, noBrowserFallback) {
+                                    if (!noBrowserFallback) null
+                                    else runCatching {
+                                        val size = 260
+                                        val matrix = MultiFormatWriter().encode(
+                                            targetUrl,
+                                            BarcodeFormat.QR_CODE,
+                                            size,
+                                            size,
+                                            mapOf(EncodeHintType.MARGIN to 1),
+                                        )
+                                        val pixels = IntArray(size * size)
+                                        for (y in 0 until size) {
+                                            val row = y * size
+                                            for (x in 0 until size) {
+                                                pixels[row + x] = if (matrix.get(x, y)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+                                            }
+                                        }
+                                        Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).apply {
+                                            setPixels(pixels, 0, size, 0, 0, size, size)
+                                        }
+                                    }.getOrNull()
+                                }
+                                if (noBrowserFallback) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        BasicText(
+                                            text = "此裝置無可用瀏覽器，請掃碼或手動開啟以下網址：",
+                                            style = GlassType.Caption.copy(color = visualConfig.m3Tonal.onSurfaceVariant),
+                                        )
+                                        BasicText(
+                                            text = targetUrl,
+                                            style = GlassType.Caption.copy(color = visualConfig.m3Tonal.accent),
+                                        )
+                                        qrBitmap?.let { bmp ->
+                                            Image(
+                                                bitmap = bmp.asImageBitmap(),
+                                                contentDescription = "GitHub Release QR Code",
                                                 modifier = Modifier
-                                                    .fillMaxWidth(if (downloadedApk != null) 1f else updateProgress.coerceIn(0f, 1f))
-                                                    .fillMaxHeight()
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(GlassPalette.Accent),
+                                                    .size(160.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color.White)
+                                                    .padding(6.dp),
                                             )
                                         }
-                                        BasicText(
-                                            text = if (downloadedApk != null) "下載完成，正在準備安裝..." else "下載進度：$pct%",
-                                            style = GlassType.Caption.copy(color = GlassPalette.SecondaryLabel),
-                                        )
                                     }
-                                }
-                                if (!updateError.isNullOrBlank()) {
-                                    BasicText(
-                                        text = "更新失敗：$updateError",
-                                        style = GlassType.Caption.copy(color = GlassPalette.Red),
-                                    )
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -690,49 +601,22 @@ private fun AerialMainRoot(
                                 ) {
                                     GlassPillButton(
                                         text = "稍後",
-                                        onClick = {
-                                            downloadJob?.cancel()
-                                            downloadJob = null
-                                            isDownloadingUpdate = false
-                                            showUpdateDialog = false
-                                        },
+                                        onClick = { showUpdateDialog = false },
                                     )
-                                    val primaryLabel = when {
-                                        downloadedApk != null -> "立即安裝"
-                                        isDownloadingUpdate -> "下載中 ${(updateProgress * 100f).toInt()}%"
-                                        else -> "立即更新"
-                                    }
                                     GlassPillButton(
-                                        text = primaryLabel,
+                                        text = "前往 GitHub 發布頁",
                                         selected = true,
                                         accentColor = GlassPalette.Accent,
                                         modifier = Modifier.focusRequester(initialFocus),
                                         onClick = {
-                                            val ready = downloadedApk
-                                            if (ready != null) {
-                                                runCatching { AppUpdater.installApk(context, ready) }
-                                                    .onFailure { updateError = it.message ?: "無法啟動安裝器" }
-                                            } else if (!isDownloadingUpdate) {
-                                                isDownloadingUpdate = true
-                                                updateError = null
-                                                updateProgress = 0f
-                                                downloadJob = updateScope.launch {
-                                                    runCatching {
-                                                        AppUpdater.downloadApk(context, info) { p ->
-                                                            updateProgress = p
-                                                        }
-                                                    }.onSuccess { file ->
-                                                        downloadedApk = file
-                                                        isDownloadingUpdate = false
-                                                        runCatching { AppUpdater.installApk(context, file) }
-                                                            .onFailure { updateError = it.message ?: "無法啟動安裝器" }
-                                                    }.onFailure { err ->
-                                                        if (err !is kotlinx.coroutines.CancellationException) {
-                                                            isDownloadingUpdate = false
-                                                            updateError = err.message ?: "下載失敗"
-                                                        }
-                                                    }
+                                            try {
+                                                val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                                 }
+                                                context.startActivity(viewIntent)
+                                                showUpdateDialog = false
+                                            } catch (_: ActivityNotFoundException) {
+                                                noBrowserFallback = true
                                             }
                                         },
                                     )

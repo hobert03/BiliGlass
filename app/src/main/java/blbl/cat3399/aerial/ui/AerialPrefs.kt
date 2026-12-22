@@ -63,13 +63,20 @@ object AerialPrefs {
     }
 
     /**
-     * 3 selectable v3.0 themes: LIQUID_LIGHT, LIQUID_DARK, GM3_EXPRESSIVE.
+     * 4 selectable themes: LIQUID_LIGHT, LIQUID_DARK, GAPPS_LIGHT, GAPPS_DARK.
+     * Smoothly migrates legacy `gm3_expressive` / `m3_tonal` values to GAPPS_LIGHT.
      */
     fun getBiliGlassThemeStyle(context: Context): BiliGlassThemeStyle {
         val raw = sp(context).getString(KEY_BILIGLASS_THEME_STYLE, null)
-        if (raw != null) return BiliGlassThemeStyle.fromPref(raw)
+        if (!raw.isNullOrBlank()) {
+            val resolved = BiliGlassThemeStyle.fromPref(raw)
+            if (resolved.prefValue != raw) {
+                sp(context).edit().putString(KEY_BILIGLASS_THEME_STYLE, resolved.prefValue).apply()
+            }
+            return resolved
+        }
         return when {
-            getVisualStyle(context) == GlassVisualStyle.M3_TONAL -> BiliGlassThemeStyle.GM3_EXPRESSIVE
+            getVisualStyle(context) == GlassVisualStyle.M3_TONAL -> BiliGlassThemeStyle.GAPPS_LIGHT
             getThemeMode(context) == GlassThemeMode.DARK -> BiliGlassThemeStyle.LIQUID_DARK
             else -> BiliGlassThemeStyle.LIQUID_LIGHT
         }
@@ -79,13 +86,14 @@ object AerialPrefs {
         val (vis, mode) = when (style) {
             BiliGlassThemeStyle.LIQUID_LIGHT -> GlassVisualStyle.LIQUID_GLASS to GlassThemeMode.LIGHT
             BiliGlassThemeStyle.LIQUID_DARK -> GlassVisualStyle.LIQUID_GLASS to GlassThemeMode.DARK
-            BiliGlassThemeStyle.GM3_EXPRESSIVE -> GlassVisualStyle.M3_TONAL to GlassThemeMode.SYSTEM
+            BiliGlassThemeStyle.GAPPS_LIGHT -> GlassVisualStyle.M3_TONAL to GlassThemeMode.LIGHT
+            BiliGlassThemeStyle.GAPPS_DARK -> GlassVisualStyle.M3_TONAL to GlassThemeMode.DARK
         }
         sp(context).edit()
             .putString(KEY_BILIGLASS_THEME_STYLE, style.prefValue)
             .putString(KEY_VISUAL_STYLE, vis.prefValue)
             .putString(KEY_THEME_MODE, mode.prefValue)
-            .putBoolean(KEY_AMBIENT_BACKDROP, style != BiliGlassThemeStyle.GM3_EXPRESSIVE)
+            .putBoolean(KEY_AMBIENT_BACKDROP, !style.isGapps)
             .apply()
     }
 

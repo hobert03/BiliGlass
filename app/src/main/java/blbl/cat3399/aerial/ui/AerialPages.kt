@@ -1531,7 +1531,7 @@ fun SettingsPage(
     val scrollState = rememberScrollState()
     val scrollScope = rememberCoroutineScope()
     val labelColor = LocalBiliGlassVisualConfig.current.m3Tonal.onSurfaceVariant
-    val isExpressive = glassThemeStyle == BiliGlassThemeStyle.GM3_EXPRESSIVE
+    val isExpressive = glassThemeStyle.isGapps
     val cardGap = if (isExpressive) 2.dp else 14.dp
 
     TvScrollableSettingsColumn(

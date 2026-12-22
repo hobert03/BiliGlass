@@ -66,22 +66,49 @@ import androidx.compose.runtime.CompositionLocalProvider
 import kotlin.math.PI
 
 /**
- * Three user-selectable visual themes exposed in Settings:
+ * Four user-selectable visual themes exposed in Settings:
  * 1. [LIQUID_LIGHT]: iOS-style milky frosted separated capsule islands.
  * 2. [LIQUID_DARK]: Anti-glare dark smoked liquid glass for large TVs.
- * 3. [GM3_EXPRESSIVE]: Pure solid zero-blur Material 3 Expressive with warm grey-green / olive-green tonal steps.
+ * 3. [GAPPS_LIGHT]: Pure solid zero-blur GApps-style warm light theme (`0.dp` shadow, no backdrop).
+ * 4. [GAPPS_DARK]: Pure solid zero-blur GApps-style warm dark theme (`0.dp` shadow, no backdrop).
  */
 @Immutable
 enum class BiliGlassThemeStyle(val prefValue: String, val labelHk: String, val descHk: String) {
     LIQUID_LIGHT("liquid_light", "液態玻璃 · 淺色", "iOS 乳白磨砂分離式膠囊島，透底高光與柔和浮空陰影"),
     LIQUID_DARK("liquid_dark", "液態玻璃 · 深色", "大電視防刺眼深色煙燻液態玻璃，分離式膠囊結構"),
-    GM3_EXPRESSIVE("gm3_expressive", "GM3 Expressive 實底", "純實底零模糊連體圓角分組卡片，暖灰綠 / 深橄欖綠低飽和色階");
+    GAPPS_LIGHT("gapps_light", "類 GApps · 淺色", "純實底暖紙淺色分層，零陰影零模糊高對比焦點"),
+    GAPPS_DARK("gapps_dark", "類 GApps · 深色", "純實底暖炭深色分層，零陰影零模糊護眼焦點");
+
+    val isGapps: Boolean
+        get() = this == GAPPS_LIGHT || this == GAPPS_DARK
 
     companion object {
-        fun fromPref(value: String?): BiliGlassThemeStyle =
-            entries.firstOrNull { it.prefValue == value } ?: LIQUID_LIGHT
+        fun fromPref(value: String?): BiliGlassThemeStyle = when (value) {
+            LIQUID_LIGHT.prefValue -> LIQUID_LIGHT
+            LIQUID_DARK.prefValue -> LIQUID_DARK
+            GAPPS_LIGHT.prefValue -> GAPPS_LIGHT
+            GAPPS_DARK.prefValue -> GAPPS_DARK
+            "gm3_expressive", "m3_tonal" -> GAPPS_LIGHT
+            else -> GAPPS_LIGHT
+        }
     }
 }
+
+/**
+ * Exact 8 core color tokens (+ optional hairline divider) for GApps Light/Dark & Settings UI.
+ */
+@Immutable
+data class GappsColorTokens(
+    val background: Color,
+    val surfaceContainer: Color,
+    val surfaceContainerHigh: Color,
+    val secondaryContainer: Color,
+    val onSecondaryContainer: Color,
+    val onSurface: Color,
+    val onSurfaceVariant: Color,
+    val focusBorder: Color,
+    val divider: Color,
+)
 
 /**
  * Holder for the shared backdrop [GraphicsLayer] recorded by [BiliGlassBackdropHost].
@@ -91,6 +118,7 @@ class BiliGlassBackdropState(
     val layer: GraphicsLayer,
     var rootOffset: Offset = Offset.Zero,
     var enabled: Boolean = true,
+    var isRecording: Boolean = false,
 )
 
 val LocalBiliGlassBackdropState = compositionLocalOf<BiliGlassBackdropState?> { null }
@@ -127,17 +155,28 @@ fun BiliGlassBackdropHost(
                         state.rootOffset = coords.positionInRoot()
                     }
                     .drawWithContent {
-                        if (state.enabled) {
-                            graphicsLayer.record {
-                                this@drawWithContent.drawContent()
+                        if (state.enabled && !state.isRecording) {
+                            state.isRecording = true
+                            try {
+                                graphicsLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                            } finally {
+                                state.isRecording = false
                             }
                             drawLayer(graphicsLayer)
                         } else {
                             drawContent()
                         }
                     },
-                content = backdrop,
-            )
+            ) {
+                // CRITICAL: Null out LocalBiliGlassBackdropState inside the recorded backdrop subtree
+                // so no child can ever drawLayer(backdropState.layer) inside its own record() pass,
+                // preventing RenderNode::prepareTreeImpl infinite recursion (SIGSEGV stack overflow).
+                CompositionLocalProvider(LocalBiliGlassBackdropState provides null) {
+                    backdrop()
+                }
+            }
             overlay()
         }
     }
@@ -312,39 +351,69 @@ object BiliGlassTokens {
         focusRim = accent,
     )
 
-    fun m3ExpressiveLight(accent: Color = Color(0xFF4F6B4E)): M3TonalTokens = M3TonalTokens(
-        isDark = false,
-        surfaceLowest = Color(0xFFF3F4EE),
-        surfaceLow = Color(0xFFE7EAE0),
-        surfaceContainer = Color(0xFFECEFE6),
-        surfaceHigh = Color(0xFFDEE4D4),
-        onSurface = Color(0xFF1D221C),
-        onSurfaceVariant = Color(0xFF535B50),
-        outlineSubtle = Color(0x2E4B5749),
-        pillContainer = Color(0xFFE3E7DC),
-        pillActiveContainer = Color(0xFFCDD9C7),
-        pillActiveContent = Color(0xFF1F361E),
-        pillFocusedBorder = accent,
-        accent = accent,
-        dolbyGold = Color(0xFF9C7214),
+    fun gappsLightTokens(): GappsColorTokens = GappsColorTokens(
+        background = Color(0xFFF7F3EE),
+        surfaceContainer = Color(0xFFEFE9E1),
+        surfaceContainerHigh = Color(0xFFE7DFD5),
+        secondaryContainer = Color(0xFFF5D8CC),
+        onSecondaryContainer = Color(0xFF3E1D12),
+        onSurface = Color(0xFF1F1B18),
+        onSurfaceVariant = Color(0xFF5A4F46),
+        focusBorder = Color(0xFFA44224),
+        divider = Color(0xFFD8CFC4),
     )
 
-    fun m3ExpressiveDark(accent: Color = Color(0xFFA6C8A0)): M3TonalTokens = M3TonalTokens(
-        isDark = true,
-        surfaceLowest = Color(0xFF111410),
-        surfaceLow = Color(0xFF181C16),
-        surfaceContainer = Color(0xFF20251D),
-        surfaceHigh = Color(0xFF2B3227),
-        onSurface = Color(0xFFF2F4F8),
-        onSurfaceVariant = Color(0xFFB4BFA9),
-        outlineSubtle = Color(0x3393A08D),
-        pillContainer = Color(0xFF1D221A),
-        pillActiveContainer = Color(0xFF33422F),
-        pillActiveContent = Color(0xFFDCEFD8),
-        pillFocusedBorder = accent,
-        accent = accent,
-        dolbyGold = Color(0xFFE0BD6A),
+    fun gappsDarkTokens(): GappsColorTokens = GappsColorTokens(
+        background = Color(0xFF141210),
+        surfaceContainer = Color(0xFF1F1B18),
+        surfaceContainerHigh = Color(0xFF2A2521),
+        secondaryContainer = Color(0xFF523A2E),
+        onSecondaryContainer = Color(0xFFFFE1CE),
+        onSurface = Color(0xFFEDE6DF),
+        onSurfaceVariant = Color(0xFFC2B6AB),
+        focusBorder = Color(0xFFF2B48F),
+        divider = Color(0xFF3A332D),
     )
+
+    fun m3GappsLight(): M3TonalTokens {
+        val g = gappsLightTokens()
+        return M3TonalTokens(
+            isDark = false,
+            surfaceLowest = g.background,
+            surfaceLow = g.surfaceContainer,
+            surfaceContainer = g.surfaceContainer,
+            surfaceHigh = g.surfaceContainerHigh,
+            onSurface = g.onSurface,
+            onSurfaceVariant = g.onSurfaceVariant,
+            outlineSubtle = g.divider,
+            pillContainer = g.surfaceContainerHigh,
+            pillActiveContainer = g.secondaryContainer,
+            pillActiveContent = g.onSecondaryContainer,
+            pillFocusedBorder = g.focusBorder,
+            accent = g.focusBorder,
+            dolbyGold = Color(0xFF9C7214),
+        )
+    }
+
+    fun m3GappsDark(): M3TonalTokens {
+        val g = gappsDarkTokens()
+        return M3TonalTokens(
+            isDark = true,
+            surfaceLowest = g.background,
+            surfaceLow = g.surfaceContainer,
+            surfaceContainer = g.surfaceContainer,
+            surfaceHigh = g.surfaceContainerHigh,
+            onSurface = g.onSurface,
+            onSurfaceVariant = g.onSurfaceVariant,
+            outlineSubtle = g.divider,
+            pillContainer = g.surfaceContainerHigh,
+            pillActiveContainer = g.secondaryContainer,
+            pillActiveContent = g.onSecondaryContainer,
+            pillFocusedBorder = g.focusBorder,
+            accent = g.focusBorder,
+            dolbyGold = Color(0xFFE0BD6A),
+        )
+    }
 
     fun buildConfig(
         style: BiliGlassThemeStyle,
@@ -367,12 +436,19 @@ object BiliGlassTokens {
                 m3Tonal = m3TonalDark(),
                 glassOptical = glassOpticalDark(),
             )
-            BiliGlassThemeStyle.GM3_EXPRESSIVE -> BiliGlassVisualConfig(
+            BiliGlassThemeStyle.GAPPS_LIGHT -> BiliGlassVisualConfig(
                 tier = RenderEffectTier.PRESET_ANIM,
-                isDark = systemDark,
+                isDark = false,
                 isPlayingVideo = isPlayingVideo,
-                m3Tonal = if (systemDark) m3ExpressiveDark() else m3ExpressiveLight(),
-                glassOptical = if (systemDark) glassOpticalDark() else glassOpticalLight(),
+                m3Tonal = m3GappsLight(),
+                glassOptical = glassOpticalLight(),
+            )
+            BiliGlassThemeStyle.GAPPS_DARK -> BiliGlassVisualConfig(
+                tier = RenderEffectTier.PRESET_ANIM,
+                isDark = true,
+                isPlayingVideo = isPlayingVideo,
+                m3Tonal = m3GappsDark(),
+                glassOptical = glassOpticalDark(),
             )
         }
     }
@@ -620,6 +696,7 @@ fun BiliGlassBackdropBox(
 
     val canUseBackdrop = backdropState != null &&
         backdropState.enabled &&
+        !backdropState.isRecording &&
         effectiveTier == RenderEffectTier.REALTIME_GLASS &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 

@@ -136,6 +136,7 @@ private enum class PlayerDrawerTab(val label: String) {
     Audio("音質選擇"),
     Quality("畫質選擇"),
     Speed("倍速 / 畫面"),
+    Season("合集"),
     Parts("選集 / 推薦"),
     Diag("晶片與診斷"),
 }
@@ -457,20 +458,40 @@ private fun AerialPlayerScreen(
                             showToast("自動連播：P${np.page} ${np.title}")
                             loadTargetRef?.invoke(bvid, aid, np.cid, 0L, 0L, title, owner, cover, 0)
                         } else {
-                            val nextRel = bundle?.related?.firstOrNull()
-                            if (nextRel != null) {
-                                showToast("即將播放推薦：${nextRel.title}")
+                            val seasonEps = bundle?.ugcSeasonEpisodes.orEmpty()
+                            val curSeasonIdx = seasonEps.indexOfFirst {
+                                (bvid.isNotBlank() && it.bvid == bvid) || (aid > 0L && it.aid == aid)
+                            }
+                            if (curSeasonIdx in 0 until seasonEps.lastIndex) {
+                                val nextEp = seasonEps[curSeasonIdx + 1]
+                                showToast("自動連播合集：${nextEp.title}")
                                 loadTargetRef?.invoke(
-                                    nextRel.bvid,
-                                    nextRel.aid ?: 0L,
-                                    nextRel.cid ?: 0L,
-                                    nextRel.epId ?: 0L,
-                                    nextRel.seasonId ?: 0L,
-                                    nextRel.title,
-                                    nextRel.ownerName,
-                                    nextRel.coverUrl,
+                                    nextEp.bvid,
+                                    nextEp.aid,
+                                    nextEp.cid,
+                                    0L,
+                                    0L,
+                                    nextEp.title,
+                                    owner,
+                                    nextEp.coverUrl,
                                     0,
                                 )
+                            } else {
+                                val nextRel = bundle?.related?.firstOrNull()
+                                if (nextRel != null) {
+                                    showToast("即將播放推薦：${nextRel.title}")
+                                    loadTargetRef?.invoke(
+                                        nextRel.bvid,
+                                        nextRel.aid ?: 0L,
+                                        nextRel.cid ?: 0L,
+                                        nextRel.epId ?: 0L,
+                                        nextRel.seasonId ?: 0L,
+                                        nextRel.title,
+                                        nextRel.ownerName,
+                                        nextRel.coverUrl,
+                                        0,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1375,12 +1396,15 @@ private fun AerialPlayerScreen(
             modifier = Modifier.align(Alignment.CenterEnd).padding(18.dp),
         ) {
             val tab = drawerTab ?: PlayerDrawerTab.Audio
-            val tabEntries = remember {
+            val seasonCount = bundle?.ugcSeasonEpisodes?.size ?: 0
+            val relatedCount = bundle?.related?.size ?: 0
+            val tabEntries = remember(seasonCount, relatedCount) {
                 listOf(
                     PlayerDrawerTab.Audio to "音質",
                     PlayerDrawerTab.Quality to "畫質",
                     PlayerDrawerTab.Speed to "倍速",
-                    PlayerDrawerTab.Parts to "選集",
+                    PlayerDrawerTab.Season to "合集 ($seasonCount)",
+                    PlayerDrawerTab.Parts to "推薦 ($relatedCount)",
                     PlayerDrawerTab.Diag to "診斷",
                 )
             }
@@ -1417,6 +1441,7 @@ private fun AerialPlayerScreen(
                         PlayerDrawerTab.Audio -> bundle?.audioOptions.orEmpty().isNotEmpty()
                         PlayerDrawerTab.Quality -> bundle?.videoOptions.orEmpty().any { allowDv || !it.isDolbyVision }
                         PlayerDrawerTab.Speed -> true
+                        PlayerDrawerTab.Season -> true
                         PlayerDrawerTab.Parts -> parts.size > 1 || bundle?.related.orEmpty().isNotEmpty()
                         PlayerDrawerTab.Diag -> true
                     }
@@ -1633,6 +1658,82 @@ private fun AerialPlayerScreen(
                                                 if (sIdx == speeds.lastIndex) down = FocusRequester.Cancel
                                             },
                                     )
+                                }
+                            }
+                        }
+
+                        PlayerDrawerTab.Season -> {
+                            val seasonEps = bundle?.ugcSeasonEpisodes.orEmpty()
+                            val seasonTitle = bundle?.ugcSeasonTitle ?: "視頻合集"
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                                item(contentType = "section_header") {
+                                    BasicText("$seasonTitle (${seasonEps.size})", style = GlassType.Headline)
+                                }
+                                if (seasonEps.isEmpty()) {
+                                    item(contentType = "empty") {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            BasicText("此影片無所屬合集", style = GlassType.Callout)
+                                            GlassPillButton(
+                                                text = "前往相關推薦",
+                                                selected = true,
+                                                accentColor = GlassPalette.Accent,
+                                                modifier = Modifier
+                                                    .focusRequester(drawerFocus)
+                                                    .focusProperties {
+                                                        up = drawerTabFocus
+                                                        left = FocusRequester.Cancel
+                                                        right = FocusRequester.Cancel
+                                                        down = FocusRequester.Cancel
+                                                    },
+                                                onClick = { drawerTab = PlayerDrawerTab.Parts },
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        seasonEps,
+                                        key = { idx, ep -> "${ep.bvid}_${ep.aid}_$idx" },
+                                        contentType = { _, _ -> "season_ep" },
+                                    ) { eIdx, ep ->
+                                        val isCur = (bvid.isNotBlank() && ep.bvid == bvid) || (aid > 0L && ep.aid == aid)
+                                        val card = VideoCard(
+                                            bvid = ep.bvid,
+                                            aid = ep.aid,
+                                            cid = ep.cid.takeIf { it > 0L },
+                                            title = ep.title,
+                                            coverUrl = ep.coverUrl,
+                                            durationSec = ep.durationSec,
+                                            ownerName = if (isCur) "正在播放" else owner,
+                                            ownerFace = null,
+                                            view = null,
+                                            danmaku = null,
+                                            pubDate = null,
+                                            pubDateText = null,
+                                        )
+                                        RelatedVideoRow(
+                                            card = card,
+                                            modifier = Modifier
+                                                .then(if (eIdx == 0) Modifier.focusRequester(drawerFocus) else Modifier)
+                                                .focusProperties {
+                                                    left = FocusRequester.Cancel
+                                                    right = FocusRequester.Cancel
+                                                    if (eIdx == 0) up = drawerTabFocus
+                                                    if (eIdx == seasonEps.lastIndex) down = FocusRequester.Cancel
+                                                },
+                                        ) {
+                                            loadTarget(
+                                                nextBvid = ep.bvid,
+                                                nextAid = ep.aid,
+                                                nextCid = ep.cid,
+                                                nextEpId = 0L,
+                                                nextSeasonId = 0L,
+                                                nextTitle = ep.title,
+                                                nextOwner = owner,
+                                                nextCover = ep.coverUrl,
+                                                startPosSec = 0,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

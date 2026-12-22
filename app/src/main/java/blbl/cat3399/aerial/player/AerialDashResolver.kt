@@ -60,6 +60,15 @@ data class VideoPartItem(
     val durationSec: Int,
 )
 
+data class UgcSeasonEpisodeItem(
+    val aid: Long,
+    val cid: Long,
+    val bvid: String,
+    val title: String,
+    val coverUrl: String,
+    val durationSec: Int,
+)
+
 data class ResolvedPlaybackBundle(
     val bvid: String,
     val aid: Long,
@@ -76,6 +85,8 @@ data class ResolvedPlaybackBundle(
     val audioOptions: List<DashAudioOption>,
     val progressiveUrl: String?,
     val related: List<VideoCard>,
+    val ugcSeasonTitle: String? = null,
+    val ugcSeasonEpisodes: List<UgcSeasonEpisodeItem> = emptyList(),
 )
 
 fun qnLabelHk(qn: Int): String = when (qn) {
@@ -127,6 +138,8 @@ object AerialDashResolver {
         var ownerFace: String? = null
         var cover = fallbackCover
         val parts = mutableListOf<VideoPartItem>()
+        var ugcSeasonTitle: String? = null
+        val ugcSeasonEpisodes = mutableListOf<UgcSeasonEpisodeItem>()
 
         // 1. Fetch view metadata (pages, owner, cid if missing)
         if (resolvedBvid.isNotBlank() || resolvedAid > 0L) {
@@ -159,6 +172,39 @@ object AerialDashResolver {
                     if (resolvedCid <= 0L) {
                         resolvedCid = data.optLong("cid", 0L).takeIf { it > 0L }
                             ?: parts.firstOrNull()?.cid ?: 0L
+                    }
+                    val seasonObj = data.optJSONObject("ugc_season")
+                        ?: data.optJSONObject("View")?.optJSONObject("ugc_season")
+                    seasonObj?.let { season ->
+                        ugcSeasonTitle = season.optString("title", "").trim().takeIf { it.isNotBlank() }
+                        val sections = season.optJSONArray("sections")
+                        if (sections != null) {
+                            for (si in 0 until sections.length()) {
+                                val sec = sections.optJSONObject(si) ?: continue
+                                val eps = sec.optJSONArray("episodes") ?: continue
+                                for (ei in 0 until eps.length()) {
+                                    val ep = eps.optJSONObject(ei) ?: continue
+                                    val arc = ep.optJSONObject("arc")
+                                    val epBvid = ep.optString("bvid", "").trim()
+                                    val epAid = ep.optLong("aid", 0L).takeIf { it > 0L } ?: arc?.optLong("aid", 0L) ?: 0L
+                                    val epCid = ep.optLong("cid", 0L)
+                                    val epTitle = ep.optString("title", "").trim()
+                                        .ifBlank { arc?.optString("title", "").orEmpty().trim() }
+                                    val epCover = arc?.optString("pic", "").orEmpty().trim()
+                                    val epDur = arc?.optInt("duration", 0) ?: ep.optJSONObject("page")?.optInt("duration", 0) ?: 0
+                                    if (epBvid.isNotBlank() || epAid > 0L) {
+                                        ugcSeasonEpisodes += UgcSeasonEpisodeItem(
+                                            aid = epAid,
+                                            cid = epCid,
+                                            bvid = epBvid,
+                                            title = epTitle.ifBlank { epBvid },
+                                            coverUrl = epCover,
+                                            durationSec = epDur,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -321,6 +367,8 @@ object AerialDashResolver {
             audioOptions = sortedAudios,
             progressiveUrl = progressiveUrl,
             related = related,
+            ugcSeasonTitle = ugcSeasonTitle,
+            ugcSeasonEpisodes = ugcSeasonEpisodes,
         )
     }
 

@@ -34,6 +34,7 @@ object AppUpdater {
         val downloadUrl: String,
         val mirrorDownloadUrl: String?,
         val sizeBytes: Long,
+        val releaseHtmlUrl: String = "https://github.com/hobert03/BiliGlass/releases/latest",
     )
 
     sealed class CheckResult {
@@ -129,6 +130,8 @@ object AppUpdater {
                     downloadUrl = directUrl,
                     mirrorDownloadUrl = mirrorUrl,
                     sizeBytes = chosen.optLong("size", 0L),
+                    releaseHtmlUrl = json.optString("html_url", "").trim()
+                        .ifBlank { "https://github.com/hobert03/BiliGlass/releases/latest" },
                 ),
             )
         } catch (e: CancellationException) {
