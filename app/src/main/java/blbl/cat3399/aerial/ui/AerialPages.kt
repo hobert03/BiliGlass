@@ -1,5 +1,16 @@
 package blbl.cat3399.aerial.ui
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -231,23 +242,66 @@ fun HomeFeedPage(
                     blurRadius = 24.dp,
                     shadowElevation = 6.dp,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        HOME_CATEGORIES.forEachIndexed { idx, cat ->
-                            LightweightCapsuleTab(
-                                text = cat.label,
-                                selected = idx == catIndex,
-                                onClick = {
-                                    if (catIndex != idx) {
-                                        catIndex = idx
-                                    } else {
-                                        load(reset = true, targetCatIndex = idx)
+                    val visualCfg = LocalBiliGlassVisualConfig.current
+                    val isGapps = visualCfg.effectiveTier == RenderEffectTier.PRESET_ANIM
+                    val tabBounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+                    val targetPair = tabBounds[catIndex]
+                    val animX by animateFloatAsState(
+                        targetValue = targetPair?.first ?: 0f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                        label = "pillX",
+                    )
+                    val animW by animateFloatAsState(
+                        targetValue = targetPair?.second ?: 0f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                        label = "pillW",
+                    )
+                    val moveDelta = if (targetPair != null) abs(targetPair.first - animX) else 0f
+                    val stretchFactor = if (isGapps) 0f else (moveDelta / 120f).coerceIn(0f, 1f)
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+
+                    Box(modifier = Modifier.padding(4.dp)) {
+                        // Shared Liquid Sliding Pill indicator (zero nested Backdrop sampling)
+                        if (targetPair != null && animW > 1f) {
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset(animX.roundToInt(), 0) }
+                                    .width(with(density) { animW.toDp() })
+                                    .height(34.dp)
+                                    .graphicsLayer {
+                                        scaleX = 1f + 0.06f * stretchFactor
+                                        scaleY = 1f - 0.04f * stretchFactor
                                     }
-                                },
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (isGapps) visualCfg.m3Tonal.pillActiveContainer
+                                        else visualCfg.m3Tonal.accent.copy(alpha = if (visualCfg.isDark) 0.28f else 0.20f),
+                                    ),
                             )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            HOME_CATEGORIES.forEachIndexed { idx, cat ->
+                                Box(
+                                    modifier = Modifier.onGloballyPositioned { coords ->
+                                        tabBounds[idx] = coords.positionInParent().x to coords.size.width.toFloat()
+                                    },
+                                ) {
+                                    LightweightCapsuleTab(
+                                        text = cat.label,
+                                        selected = idx == catIndex,
+                                        onClick = {
+                                            if (catIndex != idx) {
+                                                catIndex = idx
+                                            } else {
+                                                load(reset = true, targetCatIndex = idx)
+                                            }
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }

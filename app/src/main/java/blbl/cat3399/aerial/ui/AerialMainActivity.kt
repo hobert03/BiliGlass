@@ -85,6 +85,7 @@ import blbl.cat3399.ui.foundation.tvFocusGroup
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
+import blbl.cat3399.ui.theme.AccentColorStyle
 import blbl.cat3399.ui.theme.BiliGlassBackdropBox
 import blbl.cat3399.ui.theme.BiliGlassBackdropHost
 import blbl.cat3399.ui.theme.BiliGlassThemeStyle
@@ -222,13 +223,19 @@ private fun AerialMainRoot(
     var visualStyle by remember { mutableStateOf(AerialPrefs.getVisualStyle(context)) }
     var themeMode by remember { mutableStateOf(AerialPrefs.getThemeMode(context)) }
     var glassThemeStyle by remember { mutableStateOf(AerialPrefs.getBiliGlassThemeStyle(context)) }
+    var accentColorStyle by remember { mutableStateOf(AerialPrefs.getAccentColorStyle(context)) }
     val effectiveDark = when (themeMode) {
         blbl.cat3399.aerial.glass.GlassThemeMode.LIGHT -> false
         blbl.cat3399.aerial.glass.GlassThemeMode.DARK -> true
         blbl.cat3399.aerial.glass.GlassThemeMode.SYSTEM -> systemDark
     }
-    val visualConfig = remember(glassThemeStyle, effectiveDark) {
-        BiliGlassTokens.buildConfig(glassThemeStyle, systemDark = effectiveDark, isPlayingVideo = false)
+    val visualConfig = remember(glassThemeStyle, effectiveDark, accentColorStyle) {
+        BiliGlassTokens.buildConfig(
+            style = glassThemeStyle,
+            systemDark = effectiveDark,
+            isPlayingVideo = false,
+            accentStyle = accentColorStyle,
+        )
     }
     LaunchedEffect(glassThemeStyle, visualStyle, themeMode, systemDark) {
         val syncedMode = when (glassThemeStyle) {
@@ -415,6 +422,10 @@ private fun AerialMainRoot(
                                             visualStyle = AerialPrefs.getVisualStyle(context)
                                             themeMode = AerialPrefs.getThemeMode(context)
                                             ambientEnabled = AerialPrefs.isAmbientBackdropEnabled(context)
+                                        },
+                                        accentColorStyle = accentColorStyle,
+                                        onAccentColorStyleChanged = { acc ->
+                                            accentColorStyle = acc
                                         },
                                         onOpenLogin = onOpenLogin,
                                         onLogout = onLogout,

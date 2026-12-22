@@ -29,6 +29,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -117,6 +119,7 @@ import blbl.cat3399.aerial.glass.GlassType
 import blbl.cat3399.aerial.glass.liquidGlassSurface
 import blbl.cat3399.aerial.ui.AerialMainActivity
 import blbl.cat3399.aerial.ui.AerialPrefs
+import blbl.cat3399.aerial.ui.formatBiliTimestamp
 import blbl.cat3399.aerial.ui.formatDurationSec
 import blbl.cat3399.core.api.BiliApi
 import blbl.cat3399.core.log.AppLog
@@ -138,8 +141,19 @@ private enum class PlayerDrawerTab(val label: String) {
     Speed("倍速 / 畫面"),
     Season("合集"),
     Parts("選集 / 推薦"),
+    Comments("評論"),
     Diag("晶片與診斷"),
 }
+
+private data class PlayerCommentItem(
+    val rpid: Long,
+    val uname: String,
+    val message: String,
+    val ctime: Long,
+    val like: Int,
+    val rcount: Int,
+    val location: String,
+)
 
 class AerialPlayerActivity : ComponentActivity() {
     companion object {
@@ -274,6 +288,8 @@ private fun AerialPlayerScreen(
     var liked by remember { mutableStateOf(false) }
     var coined by remember { mutableStateOf(false) }
     var favoured by remember { mutableStateOf(false) }
+    var isTripled by remember { mutableStateOf(false) }
+    var isTripling by remember { mutableStateOf(false) }
     var addedToView by remember { mutableStateOf(false) }
 
     // Ergonomic OSD & Drawer state + deterministic focus management
@@ -631,6 +647,8 @@ private fun AerialPlayerScreen(
         liked = false
         coined = false
         favoured = false
+        isTripled = false
+        isTripling = false
         addedToView = false
         loadingMsg = "正在載入影片..."
         errorMsg = null
@@ -1153,7 +1171,11 @@ private fun AerialPlayerScreen(
                                             )
                                         }
                                         BasicText(
-                                            text = if (canOpenUp) "$owner ›" else owner,
+                                            text = buildString {
+                                                append(if (canOpenUp) "$owner ›" else owner)
+                                                val pubTs = formatBiliTimestamp(bundle?.pubDate ?: 0L)
+                                                if (pubTs.isNotEmpty()) append(" · $pubTs")
+                                            },
                                             style = GlassType.Caption.copy(
                                                 color = if (ownerFocused) GlassPalette.Accent else GlassType.Caption.color,
                                             ),
@@ -1337,6 +1359,46 @@ private fun AerialPlayerScreen(
 
                             Spacer(Modifier.weight(1f))
 
+                            GlassPillButton(
+                                text = when {
+                                    isTripling -> "三連中..."
+                                    isTripled -> "已三連"
+                                    else -> "三連"
+                                },
+                                selected = isTripled,
+                                accentColor = GlassPalette.Accent,
+                                onClick = {
+                                    if (isTripling) return@GlassPillButton
+                                    if (isTripled) {
+                                        showToast("已完成三連")
+                                        return@GlassPillButton
+                                    }
+                                    val targetBvid = bundle?.bvid?.takeIf { it.isNotBlank() } ?: bvid.takeIf { it.isNotBlank() }
+                                    val targetAid = (bundle?.aid ?: aid).takeIf { it > 0L }
+                                    if (targetBvid == null && targetAid == null) {
+                                        showToast("無法取得影片資訊")
+                                        return@GlassPillButton
+                                    }
+                                    isTripling = true
+                                    scope.launch {
+                                        runCatching { BiliApi.archiveTriple(bvid = targetBvid, aid = targetAid) }
+                                            .onSuccess { res ->
+                                                liked = res.like
+                                                coined = res.coin
+                                                favoured = res.fav
+                                                isTripled = res.like || res.coin || res.fav
+                                                showToast(
+                                                    if (res.like && res.coin && res.fav) "一鍵三連成功！"
+                                                    else "三連完成（讚:${if (res.like) "✓" else "×"} 幣:${if (res.coin) "✓" else "×"} 藏:${if (res.fav) "✓" else "×"}）",
+                                                )
+                                            }
+                                            .onFailure { err ->
+                                                showToast(err.message ?: "一鍵三連失敗")
+                                            }
+                                        isTripling = false
+                                    }
+                                },
+                            )
                             // Audio pill: Double-D icon ONLY when Dolby Atmos is active; crisp Audio waveform otherwise!
                             GlassPillButton(
                                 text = activeAudio?.labelHk ?: "音質",
@@ -1374,6 +1436,11 @@ private fun AerialPlayerScreen(
                                 text = "選集/推薦",
                                 selected = drawerTab == PlayerDrawerTab.Parts,
                                 onClick = { drawerTab = PlayerDrawerTab.Parts },
+                            )
+                            GlassPillButton(
+                                text = "評論",
+                                selected = drawerTab == PlayerDrawerTab.Comments,
+                                onClick = { drawerTab = PlayerDrawerTab.Comments },
                             )
                             GlassPillButton(
                                 text = "診斷",
@@ -1443,28 +1510,35 @@ private fun AerialPlayerScreen(
                         PlayerDrawerTab.Speed -> true
                         PlayerDrawerTab.Season -> true
                         PlayerDrawerTab.Parts -> parts.size > 1 || bundle?.related.orEmpty().isNotEmpty()
+                        PlayerDrawerTab.Comments -> true
                         PlayerDrawerTab.Diag -> true
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        tabEntries.forEachIndexed { tIdx, (t, label) ->
-                            GlassPillButton(
-                                text = label,
-                                selected = t == tab,
-                                accentColor = if (t == PlayerDrawerTab.Audio && isDolbyActive) GlassPalette.DolbyGold else GlassPalette.Accent,
-                                onClick = { drawerTab = t },
-                                modifier = Modifier
-                                    .then(if (t == tab) Modifier.focusRequester(drawerTabFocus) else Modifier)
-                                    .focusProperties {
-                                        up = drawerCloseFocus
-                                        down = when {
-                                            !hasDrawerContent -> FocusRequester.Cancel
-                                            tab == PlayerDrawerTab.Diag -> drawerFocus
-                                            else -> FocusRequester.Default
-                                        }
-                                        if (tIdx == 0) left = FocusRequester.Cancel
-                                        if (tIdx == tabEntries.lastIndex) right = FocusRequester.Cancel
-                                    },
-                            )
+                    if (tab != PlayerDrawerTab.Comments) {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            tabEntries.forEachIndexed { tIdx, (t, label) ->
+                                GlassPillButton(
+                                    text = label,
+                                    selected = t == tab,
+                                    accentColor = if (t == PlayerDrawerTab.Audio && isDolbyActive) GlassPalette.DolbyGold else GlassPalette.Accent,
+                                    onClick = { drawerTab = t },
+                                    modifier = Modifier
+                                        .then(if (t == tab) Modifier.focusRequester(drawerTabFocus) else Modifier)
+                                        .focusProperties {
+                                            down = when {
+                                                !hasDrawerContent -> FocusRequester.Cancel
+                                                tab == PlayerDrawerTab.Diag -> drawerFocus
+                                                else -> FocusRequester.Default
+                                            }
+                                            if (tIdx == 0) left = FocusRequester.Cancel
+                                            if (tIdx == tabEntries.lastIndex) right = FocusRequester.Cancel
+                                        },
+                                )
+                            }
                         }
                     }
 
@@ -1802,6 +1876,14 @@ private fun AerialPlayerScreen(
                             }
                         }
 
+                        PlayerDrawerTab.Comments -> {
+                            val commentAid = bundle?.aid?.takeIf { it > 0L } ?: aid
+                            PlayerCommentsDrawerContent(
+                                aid = commentAid,
+                                drawerTabFocus = drawerTabFocus,
+                            )
+                        }
+
                         PlayerDrawerTab.Diag -> {
                             val fmt = activeAudioFormat
                             val vFmt = activeVideoFormat
@@ -2050,5 +2132,250 @@ private fun RelatedVideoRow(card: VideoCard, modifier: Modifier = Modifier, onCl
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PlayerCommentsDrawerContent(
+    aid: Long,
+    drawerTabFocus: FocusRequester,
+) {
+    val scope = rememberCoroutineScope()
+    var sortHot by remember(aid) { mutableStateOf(true) }
+    var items by remember(aid) { mutableStateOf<List<PlayerCommentItem>>(emptyList()) }
+    var page by remember(aid) { mutableStateOf(1) }
+    var hasMore by remember(aid) { mutableStateOf(true) }
+    var isLoading by remember(aid) { mutableStateOf(false) }
+    var errorMsg by remember(aid) { mutableStateOf<String?>(null) }
+
+    var activeRoot by remember(aid) { mutableStateOf<PlayerCommentItem?>(null) }
+    var subReplies by remember(aid) { mutableStateOf<List<PlayerCommentItem>>(emptyList()) }
+    var subLoading by remember(aid) { mutableStateOf(false) }
+
+    fun parseCommentArray(arr: org.json.JSONArray?): List<PlayerCommentItem> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<PlayerCommentItem>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val rpid = obj.optLong("rpid", 0L)
+            if (rpid <= 0L) continue
+            val member = obj.optJSONObject("member")
+            val content = obj.optJSONObject("content")
+            val rc = obj.optJSONObject("reply_control")
+            out += PlayerCommentItem(
+                rpid = rpid,
+                uname = member?.optString("uname", "用戶").orEmpty().ifBlank { "用戶" },
+                message = content?.optString("message", "").orEmpty(),
+                ctime = obj.optLong("ctime", 0L),
+                like = obj.optInt("like", 0),
+                rcount = obj.optInt("rcount", 0),
+                location = rc?.optString("location", "").orEmpty(),
+            )
+        }
+        return out
+    }
+
+    fun loadComments(reset: Boolean, hot: Boolean = sortHot) {
+        if (aid <= 0L || isLoading) return
+        if (!reset && !hasMore) return
+        val nextPn = if (reset) 1 else page + 1
+        isLoading = true
+        errorMsg = null
+        if (reset) {
+            items = emptyList()
+            page = 1
+            hasMore = true
+        }
+        scope.launch {
+            runCatching {
+                BiliApi.commentPage(
+                    type = 1,
+                    oid = aid,
+                    sort = if (hot) 1 else 0,
+                    pn = nextPn,
+                    ps = 20,
+                    noHot = 1,
+                )
+            }.onSuccess { data ->
+                val parsed = parseCommentArray(data.optJSONArray("replies"))
+                items = if (reset) parsed else (items + parsed).distinctBy { it.rpid }
+                page = nextPn
+                hasMore = parsed.size >= 15
+            }.onFailure { err ->
+                errorMsg = err.message ?: "評論載入失敗或已關閉"
+                hasMore = false
+            }
+            isLoading = false
+        }
+    }
+
+    fun loadSubReplies(root: PlayerCommentItem) {
+        activeRoot = root
+        subReplies = emptyList()
+        subLoading = true
+        scope.launch {
+            runCatching {
+                BiliApi.commentRepliesPage(type = 1, oid = aid, rootRpid = root.rpid, pn = 1, ps = 10)
+            }.onSuccess { data ->
+                subReplies = parseCommentArray(data.optJSONArray("replies"))
+            }
+            subLoading = false
+        }
+    }
+
+    LaunchedEffect(aid, sortHot) {
+        if (aid > 0L) loadComments(reset = true, hot = sortHot)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        val root = activeRoot
+        if (root != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GlassPillButton(
+                    text = "返回評論列表",
+                    selected = false,
+                    accentColor = GlassPalette.Accent,
+                    modifier = Modifier.focusProperties { up = drawerTabFocus },
+                    onClick = { activeRoot = null },
+                )
+                BasicText("樓中樓回覆", style = GlassType.Headline.copy(color = Color(0xFFF2F4F8)))
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "root_${root.rpid}", contentType = "comment_root") {
+                    PlayerCommentCard(item = root, isRoot = true, onClick = {})
+                }
+                if (subLoading) {
+                    item(contentType = "loading") {
+                        BasicText("正在載入回覆...", style = GlassType.Caption.copy(color = Color(0xCCCDD5E3)))
+                    }
+                } else if (subReplies.isEmpty()) {
+                    item(contentType = "empty") {
+                        BasicText("暫無更多回覆", style = GlassType.Caption.copy(color = Color(0xCCCDD5E3)))
+                    }
+                } else {
+                    itemsIndexed(
+                        subReplies,
+                        key = { _, c -> "sub_${c.rpid}" },
+                        contentType = { _, _ -> "comment_sub" },
+                    ) { _, c ->
+                        PlayerCommentCard(item = c, isRoot = false, onClick = {})
+                    }
+                }
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassPillButton(
+                    text = "熱門",
+                    selected = sortHot,
+                    accentColor = GlassPalette.Accent,
+                    onClick = { if (!sortHot) sortHot = true },
+                )
+                GlassPillButton(
+                    text = "最新",
+                    selected = !sortHot,
+                    accentColor = GlassPalette.Accent,
+                    onClick = { if (sortHot) sortHot = false },
+                )
+            }
+            if (aid <= 0L) {
+                BasicText("無法取得評論（缺少影片 AID）", style = GlassType.Callout.copy(color = Color(0xCCCDD5E3)))
+            } else if (items.isEmpty() && isLoading) {
+                BasicText("正在載入評論...", style = GlassType.Callout.copy(color = Color(0xCCCDD5E3)))
+            } else if (items.isEmpty() && errorMsg != null) {
+                BasicText(errorMsg.orEmpty(), style = GlassType.Callout.copy(color = Color(0xCCCDD5E3)))
+            } else if (items.isEmpty()) {
+                BasicText("暫無評論", style = GlassType.Callout.copy(color = Color(0xCCCDD5E3)))
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(
+                        items,
+                        key = { _, c -> c.rpid },
+                        contentType = { _, _ -> "comment_item" },
+                    ) { idx, c ->
+                        if (idx >= items.lastIndex - 3 && hasMore && !isLoading) {
+                            LaunchedEffect(idx, items.size) { loadComments(reset = false) }
+                        }
+                        PlayerCommentCard(
+                            item = c,
+                            isRoot = false,
+                            onClick = { if (c.rcount > 0) loadSubReplies(c) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerCommentCard(
+    item: PlayerCommentItem,
+    isRoot: Boolean,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val ts = formatBiliTimestamp(item.ctime)
+    val metaLine = buildString {
+        append(item.uname)
+        if (ts.isNotEmpty()) append(" · $ts")
+        if (item.location.isNotBlank()) append(" · ${item.location}")
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                when {
+                    focused -> GlassPalette.Accent.copy(alpha = 0.24f)
+                    isRoot -> Color(0xCC1E2430)
+                    else -> Color(0xB8141720)
+                },
+            )
+            .focusable(interactionSource = interaction)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                ) {
+                    onClick()
+                    true
+                } else {
+                    false
+                }
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        BasicText(
+            text = metaLine,
+            style = GlassType.Caption.copy(color = Color(0xCCCDD5E3)),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        BasicText(
+            text = item.message,
+            style = GlassType.Body.copy(color = Color(0xFFF2F4F8)),
+            softWrap = true,
+        )
+        BasicText(
+            text = buildString {
+                append("讚 ${item.like}")
+                if (item.rcount > 0) append(" · ${item.rcount} 條回覆 ›")
+            },
+            style = GlassType.Caption.copy(color = if (focused) GlassPalette.Accent else Color(0x99B8C2D4)),
+        )
     }
 }

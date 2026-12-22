@@ -68,6 +68,7 @@ import blbl.cat3399.core.device.DeviceProfileEngine
 import blbl.cat3399.player.hdr.DisplayHdrCapabilityTier
 import blbl.cat3399.player.hdr.HdrCompatEngine
 import blbl.cat3399.player.hdr.HdrDeviceProfile
+import blbl.cat3399.ui.theme.AccentColorStyle
 import blbl.cat3399.ui.theme.BiliGlassBackdropBox
 import blbl.cat3399.ui.theme.BiliGlassThemeStyle
 import blbl.cat3399.ui.theme.LocalBiliGlassVisualConfig
@@ -88,6 +89,8 @@ fun MasterDetailSettingsPage(
     onThemeModeChanged: (GlassThemeMode) -> Unit,
     glassThemeStyle: BiliGlassThemeStyle,
     onGlassThemeStyleChanged: (BiliGlassThemeStyle) -> Unit,
+    accentColorStyle: AccentColorStyle = AccentColorStyle.DEFAULT,
+    onAccentColorStyleChanged: (AccentColorStyle) -> Unit = {},
     onOpenLogin: () -> Unit,
     onLogout: () -> Unit,
     checkingUpdate: Boolean,
@@ -293,6 +296,31 @@ fun MasterDetailSettingsPage(
                                             onThemeModeChanged(AerialPrefs.getThemeMode(context))
                                             onVisualStyleChanged(AerialPrefs.getVisualStyle(context))
                                             onAmbientChanged(AerialPrefs.isAmbientBackdropEnabled(context))
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        SettingsInnerCard(
+                            title = "色彩風格",
+                            subtitle = "套用至選中膠囊、開關軌道與焦點外框（即時生效）",
+                            isGapps = isGapps,
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AccentColorStyle.entries.forEachIndexed { idx, acc ->
+                                    val dotColor = if (m3.isDark) acc.swatchDark else acc.swatchLight
+                                    SettingsRadioPill(
+                                        text = acc.labelHk,
+                                        selected = accentColorStyle == acc,
+                                        leadingDotColor = dotColor,
+                                        modifier = if (idx == 0) Modifier.focusProperties { left = activeLeftFocus } else Modifier,
+                                        onClick = {
+                                            AerialPrefs.setAccentColorStyle(context, acc)
+                                            onAccentColorStyleChanged(acc)
                                         },
                                     )
                                 }
@@ -580,6 +608,7 @@ private fun SettingsRadioPill(
     text: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    leadingDotColor: Color? = null,
     onClick: () -> Unit,
 ) {
     val m3 = LocalBiliGlassVisualConfig.current.m3Tonal
@@ -622,15 +651,28 @@ private fun SettingsRadioPill(
             .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(
-            text = text,
-            style = GlassType.Caption.copy(
-                color = fg,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-            maxLines = 1,
-            softWrap = false,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            if (leadingDotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(leadingDotColor),
+                )
+            }
+            BasicText(
+                text = text,
+                style = GlassType.Caption.copy(
+                    color = fg,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 

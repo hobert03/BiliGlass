@@ -87,6 +87,7 @@ data class ResolvedPlaybackBundle(
     val related: List<VideoCard>,
     val ugcSeasonTitle: String? = null,
     val ugcSeasonEpisodes: List<UgcSeasonEpisodeItem> = emptyList(),
+    val pubDate: Long = 0L,
 )
 
 fun qnLabelHk(qn: Int): String = when (qn) {
@@ -137,6 +138,7 @@ object AerialDashResolver {
         var ownerMid = 0L
         var ownerFace: String? = null
         var cover = fallbackCover
+        var pubDate = 0L
         val parts = mutableListOf<VideoPartItem>()
         var ugcSeasonTitle: String? = null
         val ugcSeasonEpisodes = mutableListOf<UgcSeasonEpisodeItem>()
@@ -152,6 +154,7 @@ object AerialDashResolver {
                     if (resolvedAid <= 0L) resolvedAid = data.optLong("aid", 0L)
                     if (title.isBlank()) title = data.optString("title", "")
                     if (cover.isBlank()) cover = data.optString("pic", "")
+                    pubDate = data.optLong("pubdate", 0L)
                     data.optJSONObject("owner")?.let { o ->
                         if (ownerName.isBlank()) ownerName = o.optString("name", "")
                         ownerMid = o.optLong("mid", 0L)
@@ -369,6 +372,7 @@ object AerialDashResolver {
             related = related,
             ugcSeasonTitle = ugcSeasonTitle,
             ugcSeasonEpisodes = ugcSeasonEpisodes,
+            pubDate = pubDate,
         )
     }
 

@@ -549,6 +549,16 @@ private fun ChannelVideoTile(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp).height(38.dp),
         )
+        val ts = formatBiliTimestamp(card.pubDate ?: 0L)
+        if (ts.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            BasicText(
+                text = ts,
+                style = GlassType.Caption.copy(color = m3.onSurfaceVariant),
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 10.dp),
+            )
+        }
     }
 }
 

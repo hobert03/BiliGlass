@@ -10,6 +10,7 @@ import blbl.cat3399.core.device.DeviceProfileEngine
 import blbl.cat3399.core.device.RecommendedDeviceDefaults
 import blbl.cat3399.core.net.BiliClient
 import blbl.cat3399.player.hdr.HdrModePolicy
+import blbl.cat3399.ui.theme.AccentColorStyle
 import blbl.cat3399.ui.theme.BiliGlassThemeStyle
 import blbl.cat3399.ui.theme.RenderEffectTier
 
@@ -20,6 +21,7 @@ object AerialPrefs {
     private const val KEY_VISUAL_STYLE = "visual_style"
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_BILIGLASS_THEME_STYLE = "biliglass_theme_style"
+    private const val KEY_ACCENT_COLOR_STYLE = "accent_color_style"
     private const val KEY_AMBIENT_BACKDROP = "ambient_backdrop"
     private const val KEY_WSOLA_SPEED = "wsola_speed_enabled"
     private const val KEY_AUTO_PLAY_NEXT = "auto_play_next"
@@ -97,6 +99,13 @@ object AerialPrefs {
             .putString(KEY_THEME_MODE, mode.prefValue)
             .putBoolean(KEY_AMBIENT_BACKDROP, !style.isGapps)
             .apply()
+    }
+
+    fun getAccentColorStyle(context: Context): AccentColorStyle =
+        AccentColorStyle.fromPref(sp(context).getString(KEY_ACCENT_COLOR_STYLE, AccentColorStyle.DEFAULT.prefValue))
+
+    fun setAccentColorStyle(context: Context, style: AccentColorStyle) {
+        sp(context).edit().putString(KEY_ACCENT_COLOR_STYLE, style.prefValue).apply()
     }
 
     fun isAmbientBackdropEnabled(context: Context): Boolean =

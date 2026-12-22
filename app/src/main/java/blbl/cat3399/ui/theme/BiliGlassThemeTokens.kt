@@ -95,6 +95,57 @@ enum class BiliGlassThemeStyle(val prefValue: String, val labelHk: String, val d
 }
 
 /**
+ * Six user-selectable accent color styles (DEFAULT preserves warm GApps / Liquid Glass accent).
+ */
+@Immutable
+enum class AccentColorStyle(
+    val prefValue: String,
+    val labelHk: String,
+    val swatchLight: Color,
+    val lightContainer: Color,
+    val lightOnContainer: Color,
+    val swatchDark: Color,
+    val darkContainer: Color,
+    val darkOnContainer: Color,
+) {
+    DEFAULT(
+        "default", "預設",
+        Color(0xFFA44224), Color(0xFFF5D8CC), Color(0xFF3E1D12),
+        Color(0xFFF2B48F), Color(0xFF523A2E), Color(0xFFFFE1CE),
+    ),
+    TVOS(
+        "tvos", "類 tvOS",
+        Color(0xFF1D222B), Color(0xFFDCE1E8), Color(0xFF12151C),
+        Color(0xFFEAEFF5), Color(0xFFE4E9F0), Color(0xFF14171D),
+    ),
+    AC_PINK(
+        "ac_pink", "AC 粉",
+        Color(0xFFC23B6B), Color(0xFFFADCE7), Color(0xFF521229),
+        Color(0xFFFF8FB3), Color(0xFF592639), Color(0xFFFFD9E5),
+    ),
+    HYPER_BLUE(
+        "hyper_blue", "Hyper 藍",
+        Color(0xFF1D63D6), Color(0xFFDAE7FF), Color(0xFF0D2C66),
+        Color(0xFF82B4FF), Color(0xFF1E3A66), Color(0xFFDCE9FF),
+    ),
+    XM_ORANGE(
+        "xm_orange", "XM 橙",
+        Color(0xFFD4520A), Color(0xFFFDE2D1), Color(0xFF571F03),
+        Color(0xFFFFA366), Color(0xFF5C3116), Color(0xFFFFE2CC),
+    ),
+    OP_GREEN(
+        "op_green", "OP 綠",
+        Color(0xFF1E824C), Color(0xFFD6F0E0), Color(0xFF0B3D22),
+        Color(0xFF74D69D), Color(0xFF1B472E), Color(0xFFD8F7E4),
+    );
+
+    companion object {
+        fun fromPref(value: String?): AccentColorStyle =
+            entries.firstOrNull { it.prefValue == value } ?: DEFAULT
+    }
+}
+
+/**
  * Exact 8 core color tokens (+ optional hairline divider) for GApps Light/Dark & Settings UI.
  */
 @Immutable
@@ -419,9 +470,10 @@ object BiliGlassTokens {
         style: BiliGlassThemeStyle,
         systemDark: Boolean = false,
         isPlayingVideo: Boolean = false,
+        accentStyle: AccentColorStyle = AccentColorStyle.DEFAULT,
     ): BiliGlassVisualConfig {
         val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-        return when (style) {
+        val base = when (style) {
             BiliGlassThemeStyle.LIQUID_LIGHT -> BiliGlassVisualConfig(
                 tier = if (supportsAgsl) RenderEffectTier.REALTIME_GLASS else RenderEffectTier.SEMI_REALTIME,
                 isDark = false,
@@ -451,6 +503,22 @@ object BiliGlassTokens {
                 glassOptical = glassOpticalDark(),
             )
         }
+        if (accentStyle == AccentColorStyle.DEFAULT) return base
+        val dark = base.isDark
+        val border = if (dark) accentStyle.swatchDark else accentStyle.swatchLight
+        val container = if (dark) accentStyle.darkContainer else accentStyle.lightContainer
+        val onContainer = if (dark) accentStyle.darkOnContainer else accentStyle.lightOnContainer
+        return base.copy(
+            m3Tonal = base.m3Tonal.copy(
+                accent = border,
+                pillFocusedBorder = border,
+                pillActiveContainer = container,
+                pillActiveContent = onContainer,
+            ),
+            glassOptical = base.glassOptical.copy(
+                focusRim = border,
+            ),
+        )
     }
 
     fun buildConfig(

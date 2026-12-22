@@ -730,6 +730,11 @@ object BiliApi {
         like: Boolean,
     ) = VideoApi.archiveLike(bvid = bvid, aid = aid, like = like)
 
+    internal suspend fun archiveTriple(
+        bvid: String? = null,
+        aid: Long? = null,
+    ) = VideoApi.archiveTriple(bvid = bvid, aid = aid)
+
     suspend fun coinAdd(
         bvid: String? = null,
         aid: Long? = null,

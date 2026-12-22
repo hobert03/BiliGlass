@@ -213,7 +213,11 @@ fun GlassVideoCard(
                 Spacer(Modifier.width(6.dp))
             }
             BasicText(
-                text = card.ownerName.ifBlank { "UP 主" },
+                text = buildString {
+                    append(card.ownerName.ifBlank { "UP 主" })
+                    val ts = formatBiliTimestamp(card.pubDate ?: 0L)
+                    if (ts.isNotEmpty()) append(" · $ts")
+                },
                 style = GlassType.Caption.copy(
                     color = if (focused) GlassPalette.Label.copy(alpha = 0.85f) else GlassPalette.SecondaryLabel,
                 ),
@@ -379,5 +383,29 @@ fun GlassLiveCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 11.dp),
         )
+    }
+}
+
+/**
+ * Formats a Bilibili Unix epoch timestamp (seconds) into a concise human-readable label.
+ */
+fun formatBiliTimestamp(epochSeconds: Long): String {
+    if (epochSeconds <= 0L) return ""
+    val nowSec = System.currentTimeMillis() / 1000L
+    val diff = nowSec - epochSeconds
+    return when {
+        diff in 0L..59L -> "剛剛"
+        diff in 60L..3599L -> "${diff / 60L} 分鐘前"
+        diff in 3600L..86399L -> "${diff / 3600L} 小時前"
+        else -> {
+            val targetCal = java.util.Calendar.getInstance().apply { timeInMillis = epochSeconds * 1000L }
+            val nowCal = java.util.Calendar.getInstance()
+            val pattern = if (targetCal.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR)) {
+                "MM-dd HH:mm"
+            } else {
+                "yyyy-MM-dd"
+            }
+            java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(targetCal.time)
+        }
     }
 }

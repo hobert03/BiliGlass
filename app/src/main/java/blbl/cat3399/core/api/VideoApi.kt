@@ -743,6 +743,48 @@ internal object VideoApi {
         }
     }
 
+    data class TripleActionResult(
+        val like: Boolean,
+        val coin: Boolean,
+        val fav: Boolean,
+    )
+
+    suspend fun archiveTriple(
+        bvid: String? = null,
+        aid: Long? = null,
+    ): TripleActionResult {
+        val safeBvid = bvid?.trim().orEmpty()
+        val safeAid = aid?.takeIf { it > 0L }
+        if (safeBvid.isBlank() && safeAid == null) error("bvid or aid required")
+        val csrf = BiliClient.cookies.getCookieValue("bili_jct").orEmpty().trim()
+        if (csrf.isBlank()) throw BiliApiException(apiCode = -101, apiMessage = "請先登入 B 站帳號")
+        val url = "https://api.bilibili.com/x/web-interface/archive/like/triple"
+        val form = buildMap {
+            if (safeBvid.isNotBlank()) put("bvid", safeBvid) else put("aid", safeAid.toString())
+            put("csrf", csrf)
+        }
+        val json = BiliClient.postFormJson(
+            url,
+            form = form,
+            headers = BiliApi.piliWebHeaders(targetUrl = url, includeCookie = true),
+            noCookies = true,
+        )
+        val code = json.optInt("code", 0)
+        if (code == -101) {
+            throw BiliApiException(apiCode = -101, apiMessage = "請先登入 B 站帳號")
+        }
+        if (code != 0) {
+            val msg = json.optString("message", json.optString("msg", ""))
+            throw BiliApiException(apiCode = code, apiMessage = msg)
+        }
+        val data = json.optJSONObject("data") ?: JSONObject()
+        return TripleActionResult(
+            like = data.optBoolean("like", false),
+            coin = data.optBoolean("coin", false),
+            fav = data.optBoolean("fav", false),
+        )
+    }
+
     suspend fun archiveHasLike(
         bvid: String? = null,
         aid: Long? = null,
