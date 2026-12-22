@@ -23,6 +23,7 @@ object AerialPrefs {
     private const val KEY_AMBIENT_BACKDROP = "ambient_backdrop"
     private const val KEY_WSOLA_SPEED = "wsola_speed_enabled"
     private const val KEY_AUTO_PLAY_NEXT = "auto_play_next"
+    private const val KEY_SINGLE_LOOP = "single_loop_enabled"
     private const val KEY_MATCH_FRAME_RATE = "match_frame_rate"
     private const val KEY_SMART_CODEC = "smart_codec_mode"
     private const val KEY_DM_OPACITY = "dm_opacity"
@@ -107,6 +108,13 @@ object AerialPrefs {
 
     fun setAutoPlayNextEnabled(context: Context, enabled: Boolean) {
         sp(context).edit().putBoolean(KEY_AUTO_PLAY_NEXT, enabled).apply()
+    }
+
+    fun isSingleLoopEnabled(context: Context): Boolean =
+        sp(context).getBoolean(KEY_SINGLE_LOOP, false)
+
+    fun setSingleLoopEnabled(context: Context, enabled: Boolean) {
+        sp(context).edit().putBoolean(KEY_SINGLE_LOOP, enabled).apply()
     }
 
     fun isMatchFrameRateEnabled(context: Context): Boolean =

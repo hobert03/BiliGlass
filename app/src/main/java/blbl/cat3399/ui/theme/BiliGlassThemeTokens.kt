@@ -261,8 +261,8 @@ object BiliGlassTokens {
         surfaceLow = Color(0xFF151922),
         surfaceContainer = Color(0xFF1C212C),
         surfaceHigh = Color(0xFF252C3A),
-        onSurface = Color(0xFFEDF1F7),
-        onSurfaceVariant = Color(0xFFA7B1C2),
+        onSurface = Color(0xFFF2F4F8),
+        onSurfaceVariant = Color(0xFFB5BFCE),
         outlineSubtle = Color(0x389AA6BC),
         pillContainer = Color(0xFF1B202B),
         pillActiveContainer = Color(0xFF29384D),
@@ -302,12 +302,13 @@ object BiliGlassTokens {
 
     fun glassOpticalLight(accent: Color = Color(0xFF1B6EF3)): GlassOpticalTokens = GlassOpticalTokens(
         isDark = false,
-        containerFill = Color(0xFFF8F8FA).copy(alpha = 0.64f),
-        focusedFill = Color(0xFFFFFFFF).copy(alpha = 0.80f),
-        subtleStroke = Color.White.copy(alpha = 0.64f),
+        // bdfun-style bright translucent frosted glass: lower white alpha lets poster colors shine through cleanly
+        containerFill = Color(0xFFFFFFFF).copy(alpha = 0.48f),
+        focusedFill = Color(0xFFFFFFFF).copy(alpha = 0.68f),
+        subtleStroke = Color.White.copy(alpha = 0.82f),
         specularHighlight = Color(0xFFFFFFFF),
-        ambientHighlightAlpha = 0.38f,
-        bottomShadowTint = Color(0x14182438),
+        ambientHighlightAlpha = 0.42f,
+        bottomShadowTint = Color(0x10182438),
         focusRim = accent,
     )
 
@@ -334,8 +335,8 @@ object BiliGlassTokens {
         surfaceLow = Color(0xFF181C16),
         surfaceContainer = Color(0xFF20251D),
         surfaceHigh = Color(0xFF2B3227),
-        onSurface = Color(0xFFE5EAE0),
-        onSurfaceVariant = Color(0xFFA9B2A3),
+        onSurface = Color(0xFFF2F4F8),
+        onSurfaceVariant = Color(0xFFB4BFA9),
         outlineSubtle = Color(0x3393A08D),
         pillContainer = Color(0xFF1D221A),
         pillActiveContainer = Color(0xFF33422F),
@@ -520,14 +521,14 @@ half4 main(float2 coord) {
     half4 colB = content.eval(coord + shift - disp);
     half3 refracted = applyVibrancy(half3(colR.r, colG.g, colB.b), saturationBoost, brightnessLift);
 
-    // Directional specular rim driven by rounded-rect surface normal (top-left bright, bottom-right soft)
+    // Directional Fresnel specular rim driven by rounded-rect surface normal (top-left bright, bottom-right soft)
     float2 lightDir = float2(-0.7071, -0.7071);
     float topLeftSpec = pow(max(dot(grad, lightDir), 0.0), 2.2);
     float bottomRightSpec = pow(max(dot(grad, -lightDir), 0.0), 2.6);
-    float rimMask = pow(t, 2.4);
-    float specAlpha = rimMask * (
-        topLeftSpec * mix(0.32, 0.52, isLight) +
-        bottomRightSpec * mix(0.10, 0.18, isLight)
+    float fresnel = pow(t, 2.2);
+    float specAlpha = fresnel * (
+        topLeftSpec * mix(0.36, 0.58, isLight) +
+        bottomRightSpec * mix(0.12, 0.22, isLight)
     );
     half3 finalRgb = clamp(refracted + half3(specAlpha), half3(0.0), half3(1.0));
     return half4(finalRgb, colG.a);
@@ -632,7 +633,8 @@ fun BiliGlassBackdropBox(
             if (config.isDark) {
                 Color(0xFF141820).copy(alpha = if (focused) 0.34f else 0.28f)
             } else {
-                Color.White.copy(alpha = if (focused) 0.55f else 0.46f)
+                // bdfun translucent bright white capsule over live backdrop
+                Color.White.copy(alpha = if (focused) 0.52f else 0.38f)
             }
         } else {
             if (focused) optical.focusedFill else optical.containerFill

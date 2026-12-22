@@ -2,6 +2,7 @@
 
 package blbl.cat3399.aerial.player
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
@@ -114,6 +115,7 @@ import blbl.cat3399.aerial.glass.GlassPillButton
 import blbl.cat3399.aerial.glass.GlassSurface
 import blbl.cat3399.aerial.glass.GlassType
 import blbl.cat3399.aerial.glass.liquidGlassSurface
+import blbl.cat3399.aerial.ui.AerialMainActivity
 import blbl.cat3399.aerial.ui.AerialPrefs
 import blbl.cat3399.aerial.ui.formatDurationSec
 import blbl.cat3399.core.api.BiliApi
@@ -437,9 +439,17 @@ private fun AerialPlayerScreen(
                     if (state == Player.STATE_READY) {
                         loadingMsg = null
                         durationMs = player.duration.coerceAtLeast(0L)
+                        player.repeatMode = if (AerialPrefs.isSingleLoopEnabled(activity)) {
+                            Player.REPEAT_MODE_ONE
+                        } else {
+                            Player.REPEAT_MODE_OFF
+                        }
                     } else if (state == Player.STATE_BUFFERING) {
                         loadingMsg = "緩衝中..."
-                    } else if (state == Player.STATE_ENDED && AerialPrefs.isAutoPlayNextEnabled(activity)) {
+                    } else if (state == Player.STATE_ENDED &&
+                        !AerialPrefs.isSingleLoopEnabled(activity) &&
+                        AerialPrefs.isAutoPlayNextEnabled(activity)
+                    ) {
                         val curParts = bundle?.parts.orEmpty()
                         val idx = curParts.indexOfFirst { it.cid == (bundle?.cid ?: cid) }
                         if (idx in 0 until curParts.lastIndex) {
@@ -848,8 +858,10 @@ private fun AerialPlayerScreen(
     val nextPart = if (currentPartIdx in 0 until parts.lastIndex) parts[currentPartIdx + 1] else null
 
     val themeStyle = remember { AerialPrefs.getBiliGlassThemeStyle(activity) }
-    val playerVisualConfig = remember(themeStyle, systemDark, isPlaying) {
-        BiliGlassTokens.buildConfig(themeStyle, systemDark = systemDark, isPlayingVideo = isPlaying)
+    val playerVisualConfig = remember(themeStyle, systemDark) {
+        // Always treat the player screen as actively playing video so BiliGlassBackdropHost
+        // and all AGSL RenderEffects stay completely disabled even during buffering/pause.
+        BiliGlassTokens.buildConfig(themeStyle, systemDark = systemDark, isPlayingVideo = true)
     }
 
     // Adaptive OSD surface (honors Light/Dark & Liquid Glass / GM3 Expressive)
@@ -1052,7 +1064,82 @@ private fun AerialPlayerScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 if (owner.isNotBlank()) {
-                                    BasicText(owner, style = GlassType.Caption, maxLines = 1)
+                                    val ownerMid = bundle?.ownerMid ?: 0L
+                                    val ownerFace = bundle?.ownerFace
+                                    val ownerInteraction = remember { MutableInteractionSource() }
+                                    val ownerFocused by ownerInteraction.collectIsFocusedAsState()
+                                    val canOpenUp = ownerMid > 0L
+                                    Row(
+                                        modifier = Modifier
+                                            .then(
+                                                if (canOpenUp) {
+                                                    Modifier
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(
+                                                            if (ownerFocused) Color.White.copy(alpha = 0.22f)
+                                                            else Color.White.copy(alpha = 0.08f),
+                                                        )
+                                                        .focusable(interactionSource = ownerInteraction)
+                                                        .onPreviewKeyEvent { ev ->
+                                                            if (ev.type == KeyEventType.KeyDown &&
+                                                                (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                                                            ) {
+                                                                reportProgress()
+                                                                exoPlayer.pause()
+                                                                val intent = Intent(activity, AerialMainActivity::class.java).apply {
+                                                                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                                                    putExtra(AerialMainActivity.EXTRA_OPEN_UP_MID, ownerMid)
+                                                                    putExtra(AerialMainActivity.EXTRA_OPEN_UP_NAME, owner)
+                                                                    if (!ownerFace.isNullOrBlank()) {
+                                                                        putExtra(AerialMainActivity.EXTRA_OPEN_UP_FACE, ownerFace)
+                                                                    }
+                                                                }
+                                                                activity.startActivity(intent)
+                                                                onExit()
+                                                                true
+                                                            } else {
+                                                                false
+                                                            }
+                                                        }
+                                                        .clickable(interactionSource = ownerInteraction, indication = null) {
+                                                            reportProgress()
+                                                            exoPlayer.pause()
+                                                            val intent = Intent(activity, AerialMainActivity::class.java).apply {
+                                                                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                                                putExtra(AerialMainActivity.EXTRA_OPEN_UP_MID, ownerMid)
+                                                                putExtra(AerialMainActivity.EXTRA_OPEN_UP_NAME, owner)
+                                                                if (!ownerFace.isNullOrBlank()) {
+                                                                    putExtra(AerialMainActivity.EXTRA_OPEN_UP_FACE, ownerFace)
+                                                                }
+                                                            }
+                                                            activity.startActivity(intent)
+                                                            onExit()
+                                                        }
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (!ownerFace.isNullOrBlank()) {
+                                            BiliAsyncImage(
+                                                url = ownerFace,
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clip(CircleShape),
+                                            )
+                                        }
+                                        BasicText(
+                                            text = if (canOpenUp) "$owner ›" else owner,
+                                            style = GlassType.Caption.copy(
+                                                color = if (ownerFocused) GlassPalette.Accent else GlassType.Caption.color,
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                             activeVideo?.let { v ->
@@ -1551,12 +1638,17 @@ private fun AerialPlayerScreen(
                         }
 
                         PlayerDrawerTab.Parts -> {
-                            val related = bundle?.related.orEmpty().take(12)
+                            val related = remember(bundle?.related, bvid) {
+                                bundle?.related.orEmpty()
+                                    .filter { it.bvid.isNotBlank() && it.bvid != bvid }
+                                    .distinctBy { it.stableKey() }
+                                    .take(20)
+                            }
                             val showParts = parts.size > 1
                             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
                                 if (showParts) {
-                                    item { BasicText("分 P 選集 (${parts.size})", style = GlassType.Headline) }
-                                    itemsIndexed(parts, key = { _, p -> p.cid }) { pIdx, p ->
+                                    item(contentType = "section_header") { BasicText("分 P 選集 (${parts.size})", style = GlassType.Headline) }
+                                    itemsIndexed(parts, key = { _, p -> p.cid }, contentType = { _, _ -> "part_item" }) { pIdx, p ->
                                         val isCur = p.cid == (bundle?.cid ?: cid)
                                         val isVeryLast = pIdx == parts.lastIndex && related.isEmpty()
                                         GlassPillButton(
@@ -1580,8 +1672,8 @@ private fun AerialPlayerScreen(
                                     }
                                 }
                                 if (related.isNotEmpty()) {
-                                    item { BasicText("相關推薦", style = GlassType.Headline) }
-                                    itemsIndexed(related, key = { _, c -> c.stableKey() }) { rIdx, card ->
+                                    item(contentType = "section_header") { BasicText("相關推薦 (${related.size})", style = GlassType.Headline) }
+                                    itemsIndexed(related, key = { _, c -> c.stableKey() }, contentType = { _, _ -> "related_video" }) { rIdx, card ->
                                         RelatedVideoRow(
                                             card = card,
                                             modifier = Modifier
@@ -1785,20 +1877,77 @@ private fun ErgonomicSeekBar(
 
 @Composable
 private fun RelatedVideoRow(card: VideoCard, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    GlassPillButton(
-        text = card.title,
-        trailingText = card.ownerName,
-        leadingIcon = { _ ->
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val softWhite = Color(0xFFF2F4F8)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (focused) GlassPalette.Accent.copy(alpha = 0.24f)
+                else Color(0xB8141720),
+            )
+            .focusable(interactionSource = interaction)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                ) {
+                    onClick()
+                    true
+                } else {
+                    false
+                }
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 108.dp, height = 60.dp)
+                .clip(RoundedCornerShape(10.dp)),
+        ) {
             BiliAsyncImage(
                 url = card.coverUrl,
-                resizeSuffix = "@240w_135h_1c.webp",
-                modifier = Modifier
-                    .width(72.dp)
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(8.dp)),
+                resizeSuffix = "@320w_180h_1c.webp",
+                modifier = Modifier.fillMaxSize(),
             )
-        },
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-    )
+            val dur = formatDurationSec(card.durationSec)
+            if (dur.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                ) {
+                    BasicText(dur, style = GlassType.Badge.copy(color = Color.White))
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            BasicText(
+                text = card.title,
+                style = GlassType.Body.copy(
+                    color = if (focused) GlassPalette.Accent else softWhite,
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (card.ownerName.isNotBlank()) {
+                BasicText(
+                    text = card.ownerName,
+                    style = GlassType.Caption.copy(color = Color(0xCCCDD5E3)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }

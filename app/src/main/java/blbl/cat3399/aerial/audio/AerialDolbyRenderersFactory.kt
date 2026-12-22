@@ -76,6 +76,7 @@ class AerialDolbyRenderersFactory(
 
     init {
         setEnableDecoderFallback(true)
+        setAllowedVideoJoiningTimeMs(5_000L)
         setExtensionRendererMode(
             when (decoderMode) {
                 DolbyDecoderMode.AUTO_MS12_FFMPEG -> EXTENSION_RENDERER_MODE_ON
@@ -175,7 +176,9 @@ class AerialDolbyRenderersFactory(
 
         val builder = DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
-            .setEnableAudioTrackPlaybackParams(false)
+            .setEnableAudioTrackPlaybackParams(
+                enableAudioTrackPlaybackParams && !(enableWsola && !allowPassthrough),
+            )
 
         if (enableWsola && !allowPassthrough) {
             val tempo = TempoAudioProcessor()

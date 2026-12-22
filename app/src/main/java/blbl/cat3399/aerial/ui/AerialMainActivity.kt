@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,15 +98,27 @@ private enum class MainTab(val label: String, val icon: GlassIcon) {
     Settings("設定", GlassIcon.Settings),
 }
 
+data class PendingUpSpace(val mid: Long, val name: String, val face: String? = null)
+
 class AerialMainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_OPEN_UP_MID = "open_up_mid"
+        const val EXTRA_OPEN_UP_NAME = "open_up_name"
+        const val EXTRA_OPEN_UP_FACE = "open_up_face"
+    }
+
     private var accountRefreshKey by mutableIntStateOf(0)
+    private var pendingUpSpace by mutableStateOf<PendingUpSpace?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Immersive.apply(this, true)
+        consumeUpSpaceIntent(intent)
         setContent {
             AerialMainRoot(
                 refreshKey = accountRefreshKey,
+                pendingUpSpace = pendingUpSpace,
+                onDismissUpSpace = { pendingUpSpace = null },
                 onPlayVideo = { openVideo(it) },
                 onPlayEpisode = { seasonId, ep, seasonTitle, startPos -> openEpisode(seasonId, ep, seasonTitle, startPos) },
                 onPlayLive = { openLive(it) },
@@ -114,6 +128,22 @@ class AerialMainActivity : ComponentActivity() {
                     accountRefreshKey++
                 },
             )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeUpSpaceIntent(intent)
+    }
+
+    private fun consumeUpSpaceIntent(intent: Intent?) {
+        val mid = intent?.getLongExtra(EXTRA_OPEN_UP_MID, 0L) ?: 0L
+        if (mid > 0L) {
+            val name = intent?.getStringExtra(EXTRA_OPEN_UP_NAME).orEmpty().ifBlank { "UP主 $mid" }
+            val face = intent?.getStringExtra(EXTRA_OPEN_UP_FACE)?.takeIf { it.isNotBlank() }
+            pendingUpSpace = PendingUpSpace(mid = mid, name = name, face = face)
+            intent?.removeExtra(EXTRA_OPEN_UP_MID)
         }
     }
 
@@ -170,6 +200,8 @@ class AerialMainActivity : ComponentActivity() {
 @Composable
 private fun AerialMainRoot(
     refreshKey: Int,
+    pendingUpSpace: PendingUpSpace? = null,
+    onDismissUpSpace: () -> Unit = {},
     onPlayVideo: (VideoCard) -> Unit,
     onPlayEpisode: (Long, BangumiEpisode, String, Int) -> Unit,
     onPlayLive: (LiveRoomCard) -> Unit,
@@ -181,11 +213,26 @@ private fun AerialMainRoot(
     var visualStyle by remember { mutableStateOf(AerialPrefs.getVisualStyle(context)) }
     var themeMode by remember { mutableStateOf(AerialPrefs.getThemeMode(context)) }
     var glassThemeStyle by remember { mutableStateOf(AerialPrefs.getBiliGlassThemeStyle(context)) }
-    val visualConfig = remember(glassThemeStyle, systemDark) {
-        BiliGlassTokens.buildConfig(glassThemeStyle, systemDark = systemDark, isPlayingVideo = false)
+    val effectiveDark = when (themeMode) {
+        blbl.cat3399.aerial.glass.GlassThemeMode.LIGHT -> false
+        blbl.cat3399.aerial.glass.GlassThemeMode.DARK -> true
+        blbl.cat3399.aerial.glass.GlassThemeMode.SYSTEM -> systemDark
     }
-    LaunchedEffect(visualStyle, themeMode, systemDark) {
-        GlassPalette.applyTheme(visualStyle, themeMode, systemDark)
+    val visualConfig = remember(glassThemeStyle, effectiveDark) {
+        BiliGlassTokens.buildConfig(glassThemeStyle, systemDark = effectiveDark, isPlayingVideo = false)
+    }
+    LaunchedEffect(glassThemeStyle, visualStyle, themeMode, systemDark) {
+        val syncedMode = when (glassThemeStyle) {
+            BiliGlassThemeStyle.LIQUID_LIGHT -> blbl.cat3399.aerial.glass.GlassThemeMode.LIGHT
+            BiliGlassThemeStyle.LIQUID_DARK -> blbl.cat3399.aerial.glass.GlassThemeMode.DARK
+            BiliGlassThemeStyle.GM3_EXPRESSIVE -> themeMode
+        }
+        val syncedStyle = if (glassThemeStyle == BiliGlassThemeStyle.GM3_EXPRESSIVE) {
+            blbl.cat3399.aerial.glass.GlassVisualStyle.M3_TONAL
+        } else {
+            visualStyle
+        }
+        GlassPalette.applyTheme(syncedStyle, syncedMode, systemDark)
     }
     var activeTab by remember { mutableStateOf(MainTab.Home) }
     var focusedCover by remember { mutableStateOf<String?>(null) }
@@ -254,16 +301,34 @@ private fun AerialMainRoot(
         GlassPalette.Background
     }
     val updateOverlayOpen = showUpdateDialog && availableUpdate != null
+    val upOverlayOpen = pendingUpSpace != null
     val navRailFocusRequester = remember { FocusRequester() }
     val contentFirstFocusRequester = remember { FocusRequester() }
+    var upSpaceVideos by remember(pendingUpSpace?.mid) { mutableStateOf<List<VideoCard>>(emptyList()) }
+    var upSpaceLoading by remember(pendingUpSpace?.mid) { mutableStateOf(false) }
+    var upSpaceError by remember(pendingUpSpace?.mid) { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingUpSpace?.mid) {
+        val target = pendingUpSpace ?: return@LaunchedEffect
+        upSpaceLoading = true
+        upSpaceError = null
+        upSpaceVideos = emptyList()
+        runCatching { BiliApi.dynamicSpaceVideo(hostMid = target.mid, offset = null) }
+            .onSuccess { res -> upSpaceVideos = res.items }
+            .onFailure { upSpaceError = it.message ?: "載入失敗" }
+        upSpaceLoading = false
+    }
     CompositionLocalProvider(LocalBiliGlassVisualConfig provides visualConfig) {
         TvOverlayHost(
-            overlayVisible = updateOverlayOpen,
+            overlayVisible = updateOverlayOpen || upOverlayOpen,
             onDismissOverlay = {
-                downloadJob?.cancel()
-                downloadJob = null
-                isDownloadingUpdate = false
-                showUpdateDialog = false
+                if (upOverlayOpen) {
+                    onDismissUpSpace()
+                } else {
+                    downloadJob?.cancel()
+                    downloadJob = null
+                    isDownloadingUpdate = false
+                    showUpdateDialog = false
+                }
             },
             content = {
                 BiliGlassBackdropHost(
@@ -407,7 +472,139 @@ private fun AerialMainRoot(
             },
             overlay = { initialFocus ->
                 val info = availableUpdate
-                if (updateOverlayOpen && info != null) {
+                val upTarget = pendingUpSpace
+                if (upOverlayOpen && upTarget != null) {
+                    LaunchedEffect(upTarget.mid, upSpaceLoading) {
+                        withFrameNanos { }
+                        runCatching { initialFocus.requestFocus() }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xB8000000)),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        BiliGlassBackdropBox(
+                            corner = 24.dp,
+                            blurRadius = 24.dp,
+                            shadowElevation = 20.dp,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .width(520.dp)
+                                .padding(16.dp)
+                                .tvFocusGroup(TvFocusBoundary.All),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize().padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    if (!upTarget.face.isNullOrBlank()) {
+                                        BiliAsyncImage(
+                                            url = upTarget.face,
+                                            resizeSuffix = "@120w_120h_1c.webp",
+                                            modifier = Modifier.size(36.dp).clip(CircleShape),
+                                        )
+                                    }
+                                    BasicText(
+                                        text = "${upTarget.name} · 投稿影片",
+                                        style = GlassType.Title,
+                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    GlassPillButton(
+                                        text = "關閉",
+                                        onClick = onDismissUpSpace,
+                                        modifier = Modifier.focusRequester(initialFocus),
+                                    )
+                                }
+                                when {
+                                    upSpaceLoading -> BasicText("正在載入 UP 主投稿影片...", style = GlassType.Callout)
+                                    upSpaceError != null -> BasicText("載入失敗：$upSpaceError", style = GlassType.Callout)
+                                    upSpaceVideos.isEmpty() -> BasicText("暫無公開投稿影片", style = GlassType.Callout)
+                                    else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        itemsIndexed(
+                                            upSpaceVideos,
+                                            key = { _, card -> card.stableKey() },
+                                            contentType = { _, _ -> "up_video" },
+                                        ) { _, card ->
+                                            val rowInteraction = remember { MutableInteractionSource() }
+                                            val rowFocused by rowInteraction.collectIsFocusedAsState()
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(
+                                                        if (rowFocused) visualConfig.m3Tonal.accent.copy(alpha = 0.22f)
+                                                        else Color.White.copy(alpha = 0.08f),
+                                                    )
+                                                    .tvInteractive(
+                                                        interactionSource = rowInteraction,
+                                                        onClick = {
+                                                            onDismissUpSpace()
+                                                            onPlayVideo(card)
+                                                        },
+                                                    )
+                                                    .padding(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(width = 108.dp, height = 60.dp)
+                                                        .clip(RoundedCornerShape(10.dp)),
+                                                ) {
+                                                    BiliAsyncImage(
+                                                        url = card.coverUrl,
+                                                        resizeSuffix = "@320w_180h_1c.webp",
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                    val dur = formatDurationSec(card.durationSec)
+                                                    if (dur.isNotEmpty()) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomEnd)
+                                                                .padding(4.dp)
+                                                                .clip(RoundedCornerShape(6.dp))
+                                                                .background(Color.Black.copy(alpha = 0.68f))
+                                                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                                                        ) {
+                                                            BasicText(dur, style = GlassType.Badge.copy(color = Color.White))
+                                                        }
+                                                    }
+                                                }
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    BasicText(
+                                                        text = card.title,
+                                                        style = GlassType.Body.copy(
+                                                            color = if (rowFocused) visualConfig.m3Tonal.accent else visualConfig.m3Tonal.onSurface,
+                                                        ),
+                                                        maxLines = 2,
+                                                    )
+                                                    val views = formatCountHk(card.view)
+                                                    if (views.isNotEmpty()) {
+                                                        BasicText(
+                                                            text = "$views 觀看",
+                                                            style = GlassType.Caption.copy(color = visualConfig.m3Tonal.onSurfaceVariant),
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (updateOverlayOpen && info != null) {
                     LaunchedEffect(info.tagName) {
                         withFrameNanos { }
                         withFrameNanos { }

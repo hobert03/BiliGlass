@@ -308,13 +308,16 @@ internal object VideoApi {
 
         val url =
             BiliClient.withQuery(
-                "https://api.bilibili.com/x/web-interface/dynamic/region",
+                "https://api.bilibili.com/x/web-interface/newlist",
                 mapOf("rid" to safeRid.toString(), "pn" to safePn.toString(), "ps" to safePs.toString()),
             )
-        val json = BiliClient.getJson(url)
+        val json = runCatching { BiliClient.getJson(url) }
+            .onFailure { AppLog.w(TAG, "regionLatest request failed rid=$safeRid pn=$safePn url=$url err=${it.message}") }
+            .getOrThrow()
         val code = json.optInt("code", 0)
         if (code != 0) {
             val msg = json.optString("message", json.optString("msg", ""))
+            AppLog.w(TAG, "regionLatest non-zero code rid=$safeRid pn=$safePn code=$code msg=$msg")
             throw BiliApiException(apiCode = code, apiMessage = msg)
         }
 

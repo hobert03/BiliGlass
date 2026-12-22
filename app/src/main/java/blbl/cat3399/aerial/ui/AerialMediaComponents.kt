@@ -112,6 +112,7 @@ fun GlassVideoCard(
         ) {
             BiliAsyncImage(
                 url = card.coverUrl,
+                resizeSuffix = "@480w_270h_1c.webp",
                 modifier = Modifier.fillMaxSize(),
             )
             // Bottom gradient scrim for crisp metadata badges
@@ -155,13 +156,14 @@ fun GlassVideoCard(
                     modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 9.dp, vertical = 6.dp),
                 )
             }
-            // Bottom-right duration pill
+            // Bottom-right duration pill (aligned with bottom-left stats, high-contrast white on dark scrim)
             val dur = formatDurationSec(card.durationSec)
             if (dur.isNotEmpty()) {
                 GlassBadge(
                     text = dur,
-                    bgColor = Color(0xB808090E),
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(7.dp),
+                    bgColor = Color.Black.copy(alpha = 0.68f),
+                    textColor = Color.White,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 9.dp, bottom = 6.dp),
                 )
             }
             // Watched progress bar
@@ -270,6 +272,7 @@ fun GlassBangumiCard(
                 GlassBadge(
                     text = badge,
                     bgColor = GlassPalette.BiliPink.copy(alpha = 0.88f),
+                    textColor = Color.White,
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
                 )
             }
@@ -277,7 +280,8 @@ fun GlassBangumiCard(
             if (sub != null) {
                 GlassBadge(
                     text = sub,
-                    bgColor = Color(0xC208090E),
+                    bgColor = Color.Black.copy(alpha = 0.68f),
+                    textColor = Color.White,
                     modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 )
             }
@@ -333,25 +337,29 @@ fun GlassLiveCard(
         ) {
             BiliAsyncImage(
                 url = room.coverUrl.ifBlank { room.keyframe },
+                resizeSuffix = "@480w_270h_1c.webp",
                 modifier = Modifier.fillMaxSize(),
             )
             GlassBadge(
                 text = if (room.isLive) "LIVE" else "未開播",
-                bgColor = if (room.isLive) GlassPalette.Red.copy(alpha = 0.88f) else Color(0xAA222228),
+                bgColor = if (room.isLive) GlassPalette.Red.copy(alpha = 0.88f) else Color.Black.copy(alpha = 0.68f),
+                textColor = Color.White,
                 modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
             )
             room.areaName?.takeIf { it.isNotBlank() }?.let { area ->
                 GlassBadge(
                     text = area,
-                    bgColor = Color(0xB808090E),
+                    bgColor = Color.Black.copy(alpha = 0.68f),
+                    textColor = Color.White,
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
                 )
             }
             if (room.online > 0) {
                 GlassBadge(
                     text = "${formatCountHk(room.online)} 人氣",
-                    bgColor = Color(0xB808090E),
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(7.dp),
+                    bgColor = Color.Black.copy(alpha = 0.68f),
+                    textColor = Color.White,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 9.dp, bottom = 6.dp),
                 )
             }
         }

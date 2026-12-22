@@ -1524,11 +1524,13 @@ fun SettingsPage(
     var dmFontSp by remember { mutableStateOf(AerialPrefs.getDanmakuFontSizeSp(context)) }
     var wsolaOn by remember { mutableStateOf(AerialPrefs.isWsolaEnabled(context)) }
     var autoNext by remember { mutableStateOf(AerialPrefs.isAutoPlayNextEnabled(context)) }
+    var singleLoop by remember { mutableStateOf(AerialPrefs.isSingleLoopEnabled(context)) }
     var matchFps by remember { mutableStateOf(AerialPrefs.isMatchFrameRateEnabled(context)) }
     var cacheMbText by remember { mutableStateOf(String.format(java.util.Locale.US, "%.1f MB", BiliImageCache.cacheUsageMb())) }
 
     val scrollState = rememberScrollState()
     val scrollScope = rememberCoroutineScope()
+    val labelColor = LocalBiliGlassVisualConfig.current.m3Tonal.onSurfaceVariant
     val isExpressive = glassThemeStyle == BiliGlassThemeStyle.GM3_EXPRESSIVE
     val cardGap = if (isExpressive) 2.dp else 14.dp
 
@@ -1584,13 +1586,67 @@ fun SettingsPage(
             }
         }
 
-        // Dolby Decoder Engine Selector (topmost focusable card: lock Up + scroll header into view)
+        // Group 1: 外觀與視覺
+        SettingsSectionHeader("外觀與視覺", "主題風格、動態背景與視覺管線")
+        SettingsCard(
+            title = "視覺主題與明暗",
+            subtitle = "支援「液態玻璃 · 淺色 / 深色」與「GM3 Expressive 純實底零模糊連體圓角卡片」",
+            groupIndex = 0,
+            groupCount = 1,
+            onFocused = { scrollScope.launch { scrollState.animateScrollTo(0) } },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BasicText("視覺主題", style = GlassType.Caption.copy(color = labelColor))
+                    BiliGlassThemeStyle.entries.forEach { st ->
+                        GlassPillButton(
+                            text = st.labelHk,
+                            selected = glassThemeStyle == st,
+                            accentColor = GlassPalette.Accent,
+                            onClick = {
+                                AerialPrefs.setBiliGlassThemeStyle(context, st)
+                                onGlassThemeStyleChanged(st)
+                            },
+                            modifier = Modifier.focusProperties {
+                                up = FocusRequester.Cancel
+                            },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BasicText("明暗細節", style = GlassType.Caption.copy(color = labelColor))
+                    GlassThemeMode.entries.forEach { tm ->
+                        GlassPillButton(
+                            text = tm.labelHk,
+                            selected = themeMode == tm,
+                            accentColor = GlassPalette.Accent,
+                            onClick = {
+                                AerialPrefs.setThemeMode(context, tm)
+                                onThemeModeChanged(tm)
+                            },
+                        )
+                    }
+                    GlassPillButton(
+                        text = if (ambientEnabled && visualStyle == GlassVisualStyle.LIQUID_GLASS) "動態背景：開" else "動態背景：關",
+                        selected = ambientEnabled && visualStyle == GlassVisualStyle.LIQUID_GLASS,
+                        accentColor = GlassPalette.Accent,
+                        onClick = {
+                            val next = !ambientEnabled
+                            AerialPrefs.setAmbientBackdropEnabled(context, next)
+                            onAmbientChanged(next)
+                        },
+                    )
+                }
+            }
+        }
+
+        // Group 2: 播放與音訊解碼
+        SettingsSectionHeader("播放與音訊解碼", "杜比全景聲、HDR / DV 策略、畫質編碼與彈幕偏好")
         SettingsCard(
             title = "杜比全景聲解碼引擎",
             subtitle = dolbyMode.descHk,
             groupIndex = 0,
-            groupCount = 8,
-            onFocused = { scrollScope.launch { scrollState.animateScrollTo(0) } },
+            groupCount = 6,
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DolbyDecoderMode.entries.forEach { mode ->
@@ -1601,9 +1657,6 @@ fun SettingsPage(
                         onClick = {
                             dolbyMode = mode
                             AerialPrefs.setDolbyDecoderMode(context, mode)
-                        },
-                        modifier = Modifier.focusProperties {
-                            up = FocusRequester.Cancel
                         },
                     )
                 }
@@ -1616,7 +1669,7 @@ fun SettingsPage(
             chip.hasHwDolbyVision -> "偵測到此晶片支援硬件杜比視界解碼，自動模式已開啟杜比視界支援"
             else -> "偵測到此晶片無獨立杜比視界解碼器，自動模式會以 4K / HDR10 硬件解碼播放"
         }
-        SettingsCard(title = "杜比視界（Dolby Vision）策略", subtitle = dvHint, groupIndex = 1, groupCount = 8) {
+        SettingsCard(title = "杜比視界（Dolby Vision）策略", subtitle = dvHint, groupIndex = 1, groupCount = 6) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DolbyVisionPolicy.entries.forEach { pol ->
                     GlassPillButton(
@@ -1633,7 +1686,7 @@ fun SettingsPage(
         }
 
         // Preferred Audio Track
-        SettingsCard(title = "默認音質偏好", subtitle = "選擇「杜比全景聲 (30250)」會於影片提供杜比音軌時自動優先啟用", groupIndex = 2, groupCount = 8) {
+        SettingsCard(title = "默認音質偏好", subtitle = "選擇「杜比全景聲 (30250)」會於影片提供杜比音軌時自動優先啟用", groupIndex = 2, groupCount = 6) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
                     30250 to "杜比全景聲",
@@ -1655,7 +1708,7 @@ fun SettingsPage(
         }
 
         // Preferred Video Quality
-        SettingsCard(title = "默認畫質偏好", subtitle = "會配合晶片硬件解碼上限自動匹配最高流暢畫質，失敗自動降級唔卡頓", groupIndex = 3, groupCount = 8) {
+        SettingsCard(title = "默認畫質偏好", subtitle = "會配合晶片硬件解碼上限自動匹配最高流暢畫質，失敗自動降級唔卡頓", groupIndex = 3, groupCount = 6) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
                     126 to "杜比視界",
@@ -1684,7 +1737,7 @@ fun SettingsPage(
             title = "影片編碼偏好（全晶片適配）",
             subtitle = "「自動智能」會按晶片實測硬件能力優先 HEVC / AV1 硬解，跳過無硬解嘅軟解編碼防止掉幀",
             groupIndex = 4,
-            groupCount = 8,
+            groupCount = 6,
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("AUTO" to "自動智能", "HEVC" to "HEVC", "AV1" to "AV1", "AVC" to "AVC 相容").forEach { (code, label) ->
@@ -1702,16 +1755,25 @@ fun SettingsPage(
         }
 
         // Playback & Danmaku Defaults
-        SettingsCard(title = "播放體驗與彈幕偏好", subtitle = "支援斷點續播、自動連播下一 P、分段全時長彈幕及電視無縫幀率匹配", groupIndex = 5, groupCount = 8) {
+        SettingsCard(title = "播放體驗與彈幕偏好", subtitle = "支援斷點續播、自動連播下一 P、WSOLA 浮點倍速、分段彈幕及電視無縫幀率匹配", groupIndex = 5, groupCount = 6) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassPillButton(
-                        text = if (autoNext) "自動連播下一 P：開" else "自動連播下一 P：關",
+                        text = if (autoNext) "自動連播下一個：開" else "自動連播下一個：關",
                         selected = autoNext,
                         accentColor = GlassPalette.Accent,
                         onClick = {
                             autoNext = !autoNext
                             AerialPrefs.setAutoPlayNextEnabled(context, autoNext)
+                        },
+                    )
+                    GlassPillButton(
+                        text = if (singleLoop) "單片循環播放：開" else "單片循環播放：關",
+                        selected = singleLoop,
+                        accentColor = GlassPalette.Accent,
+                        onClick = {
+                            singleLoop = !singleLoop
+                            AerialPrefs.setSingleLoopEnabled(context, singleLoop)
                         },
                     )
                     GlassPillButton(
@@ -1721,6 +1783,15 @@ fun SettingsPage(
                         onClick = {
                             matchFps = !matchFps
                             AerialPrefs.setMatchFrameRateEnabled(context, matchFps)
+                        },
+                    )
+                    GlassPillButton(
+                        text = if (wsolaOn) "WSOLA 浮點倍速：開" else "WSOLA 浮點倍速：關",
+                        selected = wsolaOn,
+                        accentColor = GlassPalette.Green,
+                        onClick = {
+                            wsolaOn = !wsolaOn
+                            AerialPrefs.setWsolaEnabled(context, wsolaOn)
                         },
                     )
                     GlassPillButton(
@@ -1734,7 +1805,7 @@ fun SettingsPage(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BasicText("彈幕透明度", style = GlassType.Caption)
+                    BasicText("彈幕透明度", style = GlassType.Caption.copy(color = labelColor))
                     listOf(0.5f to "50%", 0.7f to "70%", 0.85f to "85%", 1.0f to "100%").forEach { (v, lbl) ->
                         GlassPillButton(
                             text = lbl,
@@ -1747,7 +1818,7 @@ fun SettingsPage(
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    BasicText("字號", style = GlassType.Caption)
+                    BasicText("字號", style = GlassType.Caption.copy(color = labelColor))
                     listOf(16f to "小", 18f to "標準", 22f to "大").forEach { (v, lbl) ->
                         GlassPillButton(
                             text = lbl,
@@ -1763,79 +1834,13 @@ fun SettingsPage(
             }
         }
 
-        // Visual, Theme, M3 Tonal Low-Power Mode, WSOLA & Cache Management
-        SettingsCard(
-            title = "視覺與音效增強",
-            subtitle = "支援「液態玻璃 · 淺色 / 深色」與「GM3 Expressive 純實底零模糊連體圓角卡片」",
-            groupIndex = 6,
-            groupCount = 8,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BasicText("視覺主題", style = GlassType.Caption)
-                    BiliGlassThemeStyle.entries.forEach { st ->
-                        GlassPillButton(
-                            text = st.labelHk,
-                            selected = glassThemeStyle == st,
-                            accentColor = GlassPalette.Accent,
-                            onClick = {
-                                AerialPrefs.setBiliGlassThemeStyle(context, st)
-                                onGlassThemeStyleChanged(st)
-                            },
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BasicText("明暗細節", style = GlassType.Caption)
-                    GlassThemeMode.entries.forEach { tm ->
-                        GlassPillButton(
-                            text = tm.labelHk,
-                            selected = themeMode == tm,
-                            accentColor = GlassPalette.Accent,
-                            onClick = {
-                                AerialPrefs.setThemeMode(context, tm)
-                                onThemeModeChanged(tm)
-                            },
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassPillButton(
-                        text = if (ambientEnabled && visualStyle == GlassVisualStyle.LIQUID_GLASS) "液態玻璃動態背景：開" else "液態玻璃動態背景：關",
-                        selected = ambientEnabled && visualStyle == GlassVisualStyle.LIQUID_GLASS,
-                        accentColor = GlassPalette.Accent,
-                        onClick = {
-                            val next = !ambientEnabled
-                            AerialPrefs.setAmbientBackdropEnabled(context, next)
-                            onAmbientChanged(next)
-                        },
-                    )
-                    GlassPillButton(
-                        text = if (wsolaOn) "WSOLA 浮點倍速：開" else "WSOLA 浮點倍速：關",
-                        selected = wsolaOn,
-                        accentColor = GlassPalette.Green,
-                        onClick = {
-                            wsolaOn = !wsolaOn
-                            AerialPrefs.setWsolaEnabled(context, wsolaOn)
-                        },
-                    )
-                    GlassPillButton(
-                        text = "清除圖片快取 ($cacheMbText)",
-                        onClick = {
-                            BiliImageCache.clearCache()
-                            cacheMbText = "0.0 MB"
-                        },
-                    )
-                }
-            }
-        }
-
-        // Bottommost focusable card: restore device defaults + update check + login/logout + lock Down
+        // Group 3: 系統與更新
+        SettingsSectionHeader("系統與更新", "版本更新、快取管理、推薦配置與帳號登入")
         SettingsCard(
             title = "帳號與版本",
             subtitle = "當前版本 v${BuildConfig.VERSION_NAME} · 全架構通吃（arm64-v8a / armeabi-v7a / x86_64）· 支援手機、平板、Android TV 與各品牌盒子",
-            groupIndex = 7,
-            groupCount = 8,
+            groupIndex = 0,
+            groupCount = 1,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1843,6 +1848,14 @@ fun SettingsPage(
                         text = if (checkingUpdate) "檢查更新中..." else "檢查更新",
                         accentColor = GlassPalette.Green,
                         onClick = { if (!checkingUpdate) onCheckUpdate() },
+                        modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
+                    )
+                    GlassPillButton(
+                        text = "清除圖片快取 ($cacheMbText)",
+                        onClick = {
+                            BiliImageCache.clearCache()
+                            cacheMbText = "0.0 MB"
+                        },
                         modifier = Modifier.focusProperties { down = FocusRequester.Cancel },
                     )
                     GlassPillButton(
@@ -1879,6 +1892,24 @@ fun SettingsPage(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String, subtitle: String) {
+    val visualConfig = LocalBiliGlassVisualConfig.current
+    Column(
+        modifier = Modifier.padding(top = 12.dp, bottom = 2.dp, start = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        BasicText(
+            text = title,
+            style = GlassType.Title.copy(color = visualConfig.m3Tonal.accent),
+        )
+        BasicText(
+            text = subtitle,
+            style = GlassType.Caption.copy(color = GlassPalette.SecondaryLabel),
+        )
     }
 }
 
